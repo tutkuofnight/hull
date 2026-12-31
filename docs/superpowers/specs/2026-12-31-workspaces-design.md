@@ -66,7 +66,8 @@ built-in version.
 
 - How Hull notices that a tiling program started, without polling.
 - What happens past nine workspaces (the item stops at nine desktops now).
-- GlazeWM splits messages at spaces, so a workspace whose name has one must be asked for another way, or not at all.
+- GlazeWM splits messages at spaces, so a workspace whose name has one is gone to by its id (focus, then redraw) instead of its
+  name. Read in GlazeWM's source, not tried against the real program.
 
 ## Checking it
 
