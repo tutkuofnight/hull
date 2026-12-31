@@ -13,6 +13,8 @@
 //!   --for <seconds>        quit by itself after this long (for tests)
 //! hull probe <part>        try one system part and print what it found (read-only, except `tray`)
 //! hull startup --list      what Hull would start at sign-in in Shell mode
+//! hull sign-in             what the task that starts Hull at sign-in runs: waits for Explorer, then takes over
+//!   off | by-task          for the installer: nothing starts this Hull any more; whether there is a task (exit code 0)
 //! hull --restore           show Explorer's taskbar again (after Hull was killed while it was hidden)
 
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
@@ -79,6 +81,11 @@ fn main() {
             ui::run(opts);
             util::end_process(0);
         }
+        Some(sys::sign_in::WORD) => match args.get(1).map(String::as_str) {
+            Some("off") => sys::sign_in::forget(),
+            Some("by-task") => std::process::exit(!sys::sign_in::has_task() as i32),
+            _ => sign_in(),
+        },
         Some("--guard-for") => sys::guard::detach(&args[1..]),
         Some("--guard") => sys::guard::run(&args[1..]),
         Some("--mind-update") => sys::rollback::mind(&args[1..]),
@@ -99,6 +106,9 @@ fn main() {
                 aside::use_a_copy();
             }
             let opts = ui::Options::from_args(&args);
+            if opts.quit_after.is_none() && !args.iter().any(|a| a == "--shots") {
+                sys::mode::let_explorer_come();
+            }
             // Anything Hull hides comes back even if Hull dies: a guard process waits to put it back.
             if opts.quit_after.is_none() && !args.iter().any(|a| a == "--shots") {
                 sys::guard::spawn(&args);
@@ -108,4 +118,23 @@ fn main() {
             util::end_process(0);
         }
     }
+}
+
+/// Started by the task, as the user signs in. Never the shell, and never a second Hull.
+fn sign_in() {
+    if cli::hull_window().is_some() {
+        return;
+    }
+    // A task starts in Windows' own folder; what is started from Hull should not.
+    if let Some(home) = std::env::var_os("USERPROFILE") {
+        let _ = std::env::set_current_dir(home);
+    }
+    sys::sign_in::started_by_task();
+    // It may have been started by hand meanwhile.
+    if !sys::mode::explorer_came() || cli::hull_window().is_some() {
+        return;
+    }
+    sys::guard::spawn(&[]);
+    ui::run(ui::Options::from_args(&[]));
+    util::end_process(0);
 }

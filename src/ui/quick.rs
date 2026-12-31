@@ -50,6 +50,8 @@ pub enum Act {
     MediaPrev,
     MediaToggle,
     MediaNext,
+    /// Puts the newer Hull in.
+    Update,
     Settings,
     Power,
     Sleep,
@@ -1574,6 +1576,7 @@ pub fn act(which: Act) {
                 sys::power::Mode::Performance => icon::BOLT,
             }, label);
         }
+        Act::Update => super::update::press(),
         Act::Settings => {
             close(false);
             super::opening::uri("ms-settings:");
@@ -2377,6 +2380,7 @@ fn view_of(a: &App) -> View {
         limits: a.extras.limits.clone(),
         limit_emails: config::get().limit_emails,
         limits_busy: a.extras.limits_busy,
+        update: super::update::offer().filter(|_| !q.editing),
         limit_waits: a.extras.places.iter().any(|p| p.tool == sys::limits::Tool::Claude && p.link == sys::limits::Link::Ours),
     }
 }
@@ -2384,7 +2388,7 @@ fn view_of(a: &App) -> View {
 /// The same for the picture of it in Settings: every control, nothing lit but what is on.
 pub fn picture_view(a: &App) -> View {
     let on = SWITCHES.iter().copied().zip(switched(a).map(|on| if on { 1.0 } else { 0.0 })).collect();
-    View { on, editing: true, hover: None, pressed: None, armed: None, ..view_of(a) }
+    View { on, editing: true, update: None, hover: None, pressed: None, armed: None, ..view_of(a) }
 }
 
 /// What the controls show is asked again (Settings shows them).
@@ -2575,7 +2579,7 @@ fn render(a: &mut App) {
         anim::frame(hwnd);
     }
     // Something is going on: the ring of dots turns.
-    if v.scanning || v.looking || v.limits_busy && q.detail == Some(Detail::Limits) || v.busy.is_some() || v.busy_dev.is_some() {
+    if v.scanning || v.looking || v.limits_busy && q.detail == Some(Detail::Limits) || v.busy.is_some() || v.busy_dev.is_some() || matches!(v.update, Some((_, super::update::Stage::Installing))) {
         unsafe {
             let _ = SetTimer(Some(hwnd), TIMER_SPIN, 100, None);
         }

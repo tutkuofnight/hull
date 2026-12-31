@@ -36,7 +36,7 @@ const CAPTURE: &str = "Capture";
 const HULL: &str = "Hull";
 const POWER: &str = "Power";
 
-pub const COMMANDS: [Command; 84] = [
+pub const COMMANDS: [Command; 85] = [
     cmd(OPEN, "search", "Search", icon::SEARCH, &["Win", "Win+S"]),
     cmd(OPEN, "commands", "Search commands", icon::SEARCH, &[]),
     cmd(OPEN, "control", "Control centre", icon::CONTROLS, &["Win+A"]),
@@ -106,10 +106,11 @@ pub const COMMANDS: [Command; 84] = [
     cmd(CAPTURE, "text", "Screenshot to text", icon::TEXT, &[]),
     cmd(CAPTURE, "record", "Record the screen", icon::RECORD, &[]),
     cmd(CAPTURE, "color-picker", "Colour picker", icon::DROPPER, &["Win+Shift+C"]),
-    cmd(HULL, "settings", "Hull settings", icon::SLIDERS, &[]),
+    cmd(HULL, "settings", "Hull settings", icon::SLIDERS, &["Win+Ctrl+I"]),
     cmd(HULL, "shortcuts", "Hull's shortcuts", icon::KEYBOARD, &[]),
     cmd(HULL, "next-theme", "Next theme", icon::CONTRAST, &[]),
     cmd(HULL, "edit-controls", "Edit the control centre", icon::PENCIL, &[]),
+    cmd(HULL, "welcome", "Show the welcome", icon::INFO, &[]),
     cmd(HULL, "restart-hull", "Restart Hull", icon::RESET, &[]),
     cmd(HULL, "quit", "Quit Hull", icon::CLOSE, &[]),
     cmd(POWER, "power-menu", "Power menu", icon::POWER, &["Win+X"]),
@@ -138,6 +139,7 @@ pub fn words(id: &str) -> &'static str {
         "eject" => "safely remove unplug pendrive flash",
         "sign-out" => "signout logout log-out logoff log-off",
         "restart" => "reboot",
+        "welcome" => "tour intro tips help guide getting-started first-run",
         "shut-down" => "shutdown power-off poweroff turn-off",
         _ => "",
     }
@@ -307,6 +309,7 @@ pub fn run_on(id: &str, fg: HWND) -> bool {
             super::island::hint(icon::CONTRAST, l.name);
         }
         "edit-controls" => quick::edit_controls(),
+        "welcome" => super::welcome::show(),
         "restart-hull" => super::settings::restart(&[]),
         "quit" => super::quit(),
         "power-menu" => super::power_menu::toggle_at_start(),

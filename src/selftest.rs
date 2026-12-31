@@ -1254,17 +1254,160 @@ fn any_visible(hs: &[HWND]) -> bool {
     hs.iter().any(|h| unsafe { IsWindowVisible(*h).as_bool() })
 }
 
+/// How often Explorer's taskbar could be seen again after Hull first hid it, and for how long in all, in the seconds Hull starts in.
+fn seen_while_starting() -> (u32, Duration) {
+    let bars = sys::appbar::explorer_taskbars();
+    let any_visible = |bars: &[HWND]| bars.iter().any(|h| sys::appbar::can_be_seen(*h));
+    wait_until(10_000, || !any_visible(&bars));
+    let (hidden_at, mut times, mut seen, mut since) = (Instant::now(), 0, Duration::ZERO, None);
+    while hidden_at.elapsed() < Duration::from_secs(4) {
+        match (any_visible(&bars), since) {
+            (true, None) => {
+                times += 1;
+                crate::log!("test: Explorer's taskbar is back");
+                since = Some(Instant::now());
+            }
+            (false, Some(at)) => {
+                seen += Instant::elapsed(&at);
+                crate::log!("test: Explorer's taskbar is gone");
+                since = None;
+            }
+            _ => {}
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    (times, seen + since.map_or(Duration::ZERO, |at| at.elapsed()))
+}
+
+/// Has Explorer show each of its taskbars five times, and checks that Hull hides it well before its look once a second would.
+fn taskbar_shown_again(bars: &[HWND]) {
+    let (mut seen, mut worst) = (0, Duration::ZERO);
+    for h in bars.iter().cycle().take(bars.len() * 5) {
+        // Queued, so that Explorer's own thread shows it, as when Explorer means to.
+        let _ = unsafe { ShowWindowAsync(*h, SW_SHOWNA) };
+        let up = || unsafe { IsWindowVisible(*h) }.as_bool();
+        // Without a pause: it may be there for less than a millisecond.
+        let asked = Instant::now();
+        while !up() && asked.elapsed() < Duration::from_millis(500) {
+            std::hint::spin_loop();
+        }
+        if up() {
+            seen += 1;
+        }
+        let shown = Instant::now();
+        while up() && shown.elapsed() < Duration::from_secs(3) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        worst = worst.max(shown.elapsed());
+        // Not in step with the look once a second.
+        std::thread::sleep(Duration::from_millis(370));
+    }
+    check(
+        "Explorer's taskbar is hidden at once when it shows",
+        seen > 0 && worst < Duration::from_millis(150),
+        format!("seen {seen} of {} times, there for {:.1} ms at most", bars.len() * 5, worst.as_secs_f64() * 1000.0),
+    );
+}
+
 /// Hull with every part on beside Explorer (`--all`): Explorer stays the shell, so Store apps work, but none of its
-/// surfaces show. Checks that Hull's are the only ones, that a Store app starts, that Win opens Hull's launcher, and that
-/// Explorer's taskbar comes back when Hull stops.
+/// surfaces show. Checks that Hull's are the only ones, that a Store app starts, that Win opens Hull's launcher, that
+/// Explorer's taskbar is hidden at once when it shows, and that it comes back when Hull stops.
+/// A maximized window fills what is left as the dock goes around the screen, and is never left under it.
+fn follows_the_dock(window: HWND) {
+    use ui::config::Edge;
+    let Some(own) = ask(|| (*ui::config::get()).clone()) else { return };
+    let area = || {
+        let mut r = RECT::default();
+        unsafe {
+            let _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut r as *mut _ as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
+        }
+        r
+    };
+    let seen = || {
+        let mut r = RECT::default();
+        unsafe {
+            let _ = DwmGetWindowAttribute(window, DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut _ as *mut _, std::mem::size_of::<RECT>() as u32);
+        }
+        r
+    };
+    unsafe {
+        let _ = ShowWindow(window, SW_MAXIMIZE);
+    }
+    let (w, h) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
+    let mut wrong = Vec::new();
+    for edge in [Edge::Top, Edge::Left, Edge::Right, Edge::Bottom] {
+        let mut c = ui::config::Config { dock_auto_hide: false, dock_reserve: true, bar_auto_hide: false, bar_reserve: true, ..own.clone() };
+        c.set_edge(true, edge);
+        ask(move || ui::config::preview(&c));
+        // Longer than Explorer needs, and than Hull waits before it puts the area right itself.
+        std::thread::sleep(Duration::from_millis(3000));
+        let (a, s) = (area(), seen());
+        let room = match edge {
+            Edge::Top => a.top,
+            Edge::Left => a.left,
+            Edge::Right => w - a.right,
+            Edge::Bottom => h - a.bottom,
+        };
+        let off = [s.left - a.left, s.top - a.top, s.right - a.right, s.bottom - a.bottom].map(i32::abs).into_iter().max().unwrap_or(0);
+        if room <= 0 || off > 2 {
+            wrong.push(format!("{}: area {},{} {},{}, window {},{} {},{}", edge.name(), a.left, a.top, a.right, a.bottom, s.left, s.top, s.right, s.bottom));
+        }
+    }
+    check("a maximized window follows the dock to every edge", wrong.is_empty(), wrong.join("; "));
+    unsafe {
+        let _ = ShowWindow(window, SW_RESTORE);
+    }
+
+    // Somebody sets another area, and Explorer leaves it so.
+    let right = area();
+    let mut all = RECT { left: 0, top: 0, right: w, bottom: h };
+    unsafe {
+        let _ = SystemParametersInfoW(SPI_SETWORKAREA, 0, Some(&mut all as *mut _ as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
+    }
+    let set = area() == all;
+    let since = Instant::now();
+    let put = wait_until(5000, || area() == right);
+    check("an area that stays wrong is put right", set && put, format!("set {set}, after {} ms", since.elapsed().as_millis()));
+
+    // Explorer's hidden taskbar takes its strip at the bottom again: the dock still goes to the very edge, not above it.
+    let to = |edge| {
+        let mut c = ui::config::Config { dock_auto_hide: false, dock_reserve: true, bar_auto_hide: false, bar_reserve: true, ..own.clone() };
+        c.set_edge(true, edge);
+        ask(move || ui::config::preview(&c));
+    };
+    to(Edge::Left);
+    std::thread::sleep(Duration::from_millis(1500));
+    if let Some(tray) = sys::appbar::explorer_taskbars().into_iter().find(|t| util::class_name(*t) == "Shell_TrayWnd") {
+        use windows::Win32::UI::Shell::{ABM_SETSTATE, APPBARDATA, SHAppBarMessage};
+        let mut d = APPBARDATA { cbSize: std::mem::size_of::<APPBARDATA>() as u32, hWnd: tray, ..Default::default() };
+        unsafe {
+            SHAppBarMessage(ABM_SETSTATE, &mut d);
+        }
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    to(Edge::Bottom);
+    std::thread::sleep(Duration::from_millis(300));
+    let dock = ask(|| ui::with_app(|a| ui::taskbar::rest(a))).flatten().unwrap_or_default();
+    check("the dock goes to the edge though Explorer took its strip back", dock.bottom == h, format!("dock ends at {}, screen at {h}", dock.bottom));
+    ask(move || ui::config::preview(&own));
+    std::thread::sleep(Duration::from_millis(1500));
+}
+
 fn takeover() {
     let bars_before = any_visible(&sys::appbar::explorer_taskbars());
+    let starting = std::thread::spawn(seen_while_starting);
     let (mut dummy_proc, dummy_out) = helper("dummy");
     sys::keys::accept_test_input(true);
     let driver = std::thread::spawn(move || {
         wait_until(10_000, || !ours(w!("HullTaskbar")).is_invalid());
         wait_until(10_000, || dummy_out.lock().unwrap().iter().any(|l| l == "ready"));
         std::thread::sleep(Duration::from_millis(2500));
+        let (times, seen) = starting.join().unwrap_or((0, Duration::MAX));
+        check(
+            "Explorer's taskbar stays hidden while Hull starts",
+            seen < Duration::from_millis(150),
+            format!("once hidden, back {times} times, for {} ms in all", seen.as_millis()),
+        );
         check("Explorer is still the shell underneath", explorer_is_shell(), format!("shell window: {}", sys::mode::shell_owner()));
         let bars = sys::appbar::explorer_taskbars();
         check("Explorer's taskbar is hidden", !bars.is_empty() && !any_visible(&bars), format!("{} Explorer taskbar window(s), any visible: {}", bars.len(), any_visible(&bars)));
@@ -1294,8 +1437,10 @@ fn takeover() {
             if util::window_pid(tray_first) == std::process::id() { "Hull's tray is first in line".to_string() } else { format!("another dock holds the front ({front}); Hull leaves it there") },
         );
 
-        // Win alone: Hull's launcher, not Start.
         let dummy = unsafe { FindWindowW(w!("HullTestWindow"), PCWSTR::null()).unwrap_or_default() };
+        follows_the_dock(dummy);
+
+        // Win alone: Hull's launcher, not Start.
         focus(dummy);
         tap(WIN);
         let launcher = ours(w!("HullLauncher"));
@@ -1307,6 +1452,7 @@ fn takeover() {
 
         // A Store app starts, because Explorer is still there.
         try_calculator("Store app with Explorer hidden underneath", 15_000, || sys::apps::activate_packaged(CALC));
+        taskbar_shown_again(&bars);
         unsafe {
             let _ = PostMessageW(Some(tb), WM_CLOSE, WPARAM(0), LPARAM(0));
         }
@@ -2000,11 +2146,12 @@ fn commands() {
         // The short message below the island.
         let said = || ask(ui::popup::said).flatten();
         // The ones with a panel of their own.
-        for id in ["control", "notifications", "calendar", "clipboard", "shelf", "overview", "wifi-networks", "bluetooth-devices", "mixer", "project", "keyboard", "edit-controls", "color-picker", "power-menu", "settings", "shortcuts"] {
+        for id in ["control", "notifications", "calendar", "clipboard", "shelf", "overview", "wifi-networks", "bluetooth-devices", "mixer", "project", "keyboard", "edit-controls", "color-picker", "power-menu", "settings", "shortcuts", "welcome"] {
             let state = move || match id {
                 "clipboard" => Some(visible(w!("HullClipboard"))),
                 "edit-controls" => is_open("control"),
                 "settings" | "shortcuts" => Some(visible(w!("HullSettings"))),
+                "welcome" => Some(visible(w!("HullWelcome"))),
                 _ => is_open(id),
             };
             if run(id) {

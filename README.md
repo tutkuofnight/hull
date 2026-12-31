@@ -27,7 +27,7 @@ A dock, a top bar, one search box, a control centre, notifications and Task View
 Download [**hull-windows-x64-setup.exe**](https://github.com/vyeos/hull/releases/latest/download/hull-windows-x64-setup.exe)
 and run it. It needs Windows 11 on an x64 PC, and no administrator rights.
 
-To update, press **Check** in Settings > Updates and about, or switch on **Update automatically** there (it is off at first).
+To update, press **Check** in Settings > Updates and about, or set **Automatic updates** there to *Tell me* or *Install while I'm away* (it is off at first).
 
 Or install from a terminal (run it again to update):
 
@@ -119,6 +119,7 @@ you want them.
 | <kbd>Win</kbd> <kbd>Shift</kbd> <kbd>C</kbd> | Colour picker |
 | <kbd>Win</kbd> <kbd>Z</kbd> | Snap layouts |
 | <kbd>Win</kbd> <kbd>1</kbd> … <kbd>9</kbd>, <kbd>0</kbd> | Apps on the dock |
+| <kbd>Win</kbd> <kbd>Ctrl</kbd> <kbd>I</kbd> | Hull settings |
 | <kbd>Win</kbd> <kbd>X</kbd> | Power menu |
 
 All of them, and dozens of commands without keys, can be changed in Settings > Shortcuts.

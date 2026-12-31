@@ -37,10 +37,10 @@ pub struct Item {
     pub enabled: bool,
 }
 
-const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+pub(super) const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const RUN_ONCE: &str = r"Software\Microsoft\Windows\CurrentVersion\RunOnce";
 const POLICY_RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer\Run";
-const APPROVED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved";
+pub(super) const APPROVED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved";
 
 /// The values of a key as (name, string data), with `%VARIABLES%` expanded.
 fn values(root: HKEY, path: &str, wow32: bool) -> Vec<(String, String)> {
@@ -78,7 +78,7 @@ pub fn approved_from_bytes(bytes: &[u8]) -> bool {
     bytes.first().is_none_or(|b| b % 2 == 0)
 }
 
-fn approved(root: HKEY, sub: &str, name: &str) -> bool {
+pub(super) fn approved(root: HKEY, sub: &str, name: &str) -> bool {
     unsafe {
         let mut data = [0u8; 16];
         let mut len = data.len() as u32;

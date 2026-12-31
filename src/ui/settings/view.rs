@@ -16,6 +16,7 @@ use crate::ui::draw::{self, Canvas, Color, R, Text, hex, icon, round, theme};
 use crate::ui::looks::{self, BACKDROPS, LOOKS};
 use crate::ui::quick::{self, Act};
 use crate::ui::quick_view::{self, View};
+use crate::ui::update::{self, Stage};
 use crate::ui::{App, gdi, topbar};
 
 const WARN: Color = hex(0xf5a524, 1.0);
@@ -277,10 +278,35 @@ impl Page<'_> {
             c.text(name, r.x + 38.0, r.y, r.w - 44.0, r.h, &Text::new(13.0, theme::text()).w(if on { 600 } else { 400 }));
             self.add(r, Ctl::Section(i));
         }
-        if M + h - 44.0 > y + step {
+        if M + h - 44.0 <= y + step {
+            return;
+        }
+        if let Some((new, stage)) = update::offer() {
+            self.newer(c, R::new(M + 10.0, M + h - 50.0, SIDE - 20.0, 40.0), &crate::sys::update::name(new), &stage);
+        } else {
             let y = M + h - 40.0;
             c.app_mark(R::new(M + 20.0, y, 20.0, 20.0));
             c.text(&format!("Hull {}", env!("CARGO_PKG_VERSION")), M + 48.0, y, 120.0, 20.0, &Text::new(12.0, theme::muted()));
+        }
+    }
+
+    /// A newer Hull is out, in the place of this one's version: a click puts it in.
+    fn newer(&mut self, c: &mut Canvas, r: R, new: &str, stage: &Stage) {
+        let (title, sub) = match stage {
+            Stage::Out => (format!("Update to {new}"), concat!("This is ", env!("CARGO_PKG_VERSION"))),
+            Stage::Installing => (format!("Updating to {new}…"), "Hull starts again"),
+            Stage::Failed(_) => (format!("Try {new} again"), "Could not update"),
+        };
+        let live = *stage != Stage::Installing;
+        c.with_transform(if live && self.down(Ctl::Update) { 0.97 } else { 1.0 }, r.cx(), r.cy(), 0.0, 0.0, |c| {
+            c.card(r, round::ROW, live && self.hot(Ctl::Update), 0.0);
+            c.app_mark(R::new(r.x + 10.0, r.cy() - 11.0, 22.0, 22.0));
+            let x = r.x + 42.0;
+            c.text(&title, x, r.y + 4.0, r.right() - x - 6.0, 17.0, &Text::new(12.5, theme::text()).w(600));
+            c.text(sub, x, r.y + 20.0, r.right() - x - 6.0, 15.0, &Text::new(11.0, theme::muted()));
+        });
+        if live {
+            self.add(r, Ctl::Update);
         }
     }
 

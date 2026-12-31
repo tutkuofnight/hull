@@ -19,7 +19,7 @@ pub struct Look {
     pub accent: u32,
     pub font: &'static str,
     pub mono: &'static str,
-    /// "sharp", "soft" or "round".
+    /// "sharp", "soft" or "round" (see `CORNERS`).
     pub corners: &'static str,
     /// How see-through panels and bars are (0 to 100).
     pub glass: u32,
@@ -60,7 +60,8 @@ pub const BACKDROPS: [(&str, u32, u32); 6] = [
     ("Snow", 0xf4f4f5, 0x18181b),
 ];
 
-pub const CORNERS: [(&str, &str); 3] = [("sharp", "Sharp"), ("soft", "Soft"), ("round", "Round")];
+/// What `[look] corners` takes, and what Settings calls each. No theme comes with the last: it is Windows' own shape, for any of them.
+pub const CORNERS: [(&str, &str); 4] = [("sharp", "Sharp"), ("soft", "Soft"), ("round", "Round"), ("windows", "Windows 11")];
 
 pub fn apply(c: &mut Config, l: &Look) {
     c.background = l.background;

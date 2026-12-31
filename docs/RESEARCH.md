@@ -73,7 +73,16 @@ A shell that crashes leaves the user with no taskbar and no Start. Hull must alw
   `WM_COPYDATA` with `dwData = 0`).
 - Hiding Explorer's taskbar (Beside mode, optional): `ShowWindow(SW_HIDE)` on `Shell_TrayWnd` and every
   `Shell_SecondaryTrayWnd`, and again whenever Explorer broadcasts `TaskbarCreated`. RustyFiles' `taskbar-hide.md` notes that
-  Explorer sometimes shows its taskbar again on its own, so this has to be re-checked on a timer.
+  Explorer sometimes shows its taskbar again on its own. Looking once a second left it there for up to a second
+  (issue 37, on a build of 26H2; not seen happen here. Hull also sets that taskbar to auto-hide, see "Taskbar strip"
+  below, so Explorer may well bring it up when the pointer reaches the edge or a window wants attention). So Hull hears it
+  being shown (`EVENT_OBJECT_SHOW`) and hides it at once, on every screen and after Explorer restarts, and still looks once
+  a second. A thread of its own listens: Hull's UI thread hears nothing while it is busy, and starting keeps it busy for
+  seconds (the taskbar was back meanwhile, on 31 December). The hiding is queued in Explorer's thread, so a hung Explorer
+  cannot hang Hull. But Explorer can be busy for seconds: it took 2.2 s to answer `ABM_SETPOS` for one bar and `ABM_REMOVE`
+  as Hull stopped, and showed its taskbar several times before it got to the hiding. So the taskbar is made fully
+  transparent as well (`WS_EX_LAYERED`, alpha 0), which Windows does itself. The window property `HullClear` marks it, so
+  that Hull, its guard or `hull --restore` takes the transparency off again.
 
 **Difficulty:** medium. Jump lists are separate and hard (RustyFiles parses the `.automaticDestinations-ms` compound files);
 they are not part of the first pass.
@@ -244,6 +253,45 @@ Beside Explorer this part only lists what it would run (`hull startup --list`).
 
 **Difficulty:** easy (care needed: a bug here starts programs twice or never).
 
+#### Hull's own start, beside Explorer (Dec 2026)
+
+After a restart Windows' whole taskbar showed for 5 to 6 seconds before Hull came. Measured at one sign-in on this PC (event log
+`Shell-Core/Operational`), from the start of explorer.exe:
+
+| What | After |
+|---|---|
+| Another program (G-Helper), from a scheduled task with a logon trigger and one second of delay | 1.5 s |
+| Explorer begins with the `Run` entries | 8.7 s |
+| Hull, from its `Run` entry | 10.6 s |
+
+So nearly all of it was the `Run` key, and Hull is started by a task now (`sys/sign_in.rs`). What that takes:
+
+- **No administrator rights**, if the trigger names the user (`LogonTrigger/UserId`) and the task runs with their token
+  (`InteractiveToken`, `LeastPrivilege`). A trigger for whoever signs in needs them. Tasks are shared by all users of a PC, so
+  the user's SID is in the name.
+- **What a task does unless told otherwise**: it does not start on battery, is stopped when the charger is taken out, ends after
+  three days, and has priority 7: below normal, with the disk and memory priority of background work, which every program
+  started from Hull would inherit. Hull's says 4, the one with everything normal.
+- **The job.** Task Scheduler puts what it starts in a job, and all that is started from there is in it: the guard, and the
+  user's programs. It is not known to let anything out of it (`CREATE_BREAKAWAY_FROM_JOB` is reported refused on Windows 10).
+  It matters only when somebody presses End on the task. `AllowHardTerminate` is off, so Hull is then asked to close.
+- **Too early.** Hull may run before Explorer has made its desktop. `GetShellWindow()` is then nobody's, which looks just like
+  Shell mode. Started by the task, Hull waits for the shell window and for Explorer's taskbar to show (`mode::explorer_came`),
+  and is never the shell. Windows announces neither to a program without windows, so it looks every 20 ms, for the second or
+  two it takes. It waits for the taskbar too because its own `Shell_TrayWnd` and its appbars should not be there before Explorer's.
+  Any other start waits only if Explorer is the shell in the registry (`Winlogon\Shell`), runs and has no desktop, for 5 s at most.
+- **Twice.** The `Run` entry and the task together would start Hull twice, and the second start opens Settings. Only one is
+  kept. An update moves the entry only after two minutes, when it can no longer be taken back by itself: the older Hull would
+  not know of the task. The task runs `hull.exe sign-in`, which an older Hull answers with "no such command" and ends.
+- **Hiding Explorer's taskbar** was the last thing Hull did, after all its windows were made. It is the first now. If Hull dies
+  before its bars are there the guard gives the taskbar back, and if they are not there after 10 s Hull does.
+- **Hull's bars** are drawn before Explorer is asked for their strips. It can take 2.2 s over one (it was the same each time;
+  most likely it tells every window of the new work area and waits for those that do not answer), and Hull stood still with
+  nothing to see: the bars were there after 2.8 s, and are after 0.6 s now.
+- **Not ready yet**: the sound (asked again every 30 s until it answers) and Windows' list of apps (read once more after 30 s).
+
+Explorer started again later is another matter: it announces its new taskbar with `TaskbarCreated`.
+
 ### 10. Snap layouts
 
 **Explorer:** the snap layout flyout (Win+Z, hover over maximize) and Win+arrows are Explorer's. Dragging a window to the edge is
@@ -410,7 +458,12 @@ the safe assumption.
   untouched, Explorer cannot open it, does nothing, and still answers 1. So Explorer kept the places from before the tray
   host started, or none, and each time it worked out the work area it moved windows behind the bar or cut the screen short
   (issue 13). `appbar_relay` makes the memory again for Explorer and copies the answer back (`hull selftest tray` asks one
-  such question). Hull still checks the main screen's work area every second while Explorer's taskbar is hidden.
+  such question). Hull still checks the main screen's work area every second while Explorer's taskbar is hidden, and
+  puts right only one that stayed wrong for a second: `SPI_SETWORKAREA` moves no window, and set before Explorer's own
+  it left a maximized window under a dock that went to another edge.
+- **Explorer's taskbar gives up its strip before the bars ask.** Asked while it still holds the bottom edge, the dock is
+  put above it, and Explorer moves every window off both strips until the next answer. So it is set to auto-hide first,
+  and again before a strip is asked for, once a second at most (Explorer can drop the state).
 - **After a screen changes, Explorer may answer for the old one.** It keeps its own list of screens, renewed when it hears
   `WM_DISPLAYCHANGE` itself, and moves an appbar's rectangle inside the size it knows. Hull asks again 1.5 s later.
 - **`taskkill /im hull.exe` did nothing.** It sends WM_CLOSE to every top-level window of the process, and only the

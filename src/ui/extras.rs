@@ -299,6 +299,26 @@ pub fn refresh_limits() {
     limits_anew(true);
 }
 
+/// Claude Code was connected or let go: asked at once, however lately the page was opened. Without this, one connected
+/// within ten seconds of opening the page was not asked until the page was opened again.
+pub fn limits_changed() {
+    with_app(|a| {
+        if !a.extras.limits_busy {
+            a.extras.limits_asked = None;
+        }
+    });
+    limits_anew(false);
+}
+
+/// Longer than asking every account takes. Only the answer takes `limits_busy` down, and it comes back as mail: if that mail
+/// was ever lost (read while the app's state was in use), nothing was asked again until Hull started anew.
+const ASK_MOST: Duration = Duration::from_secs(90);
+
+/// Whether an asking that began `since` ago is still going on. Pure.
+fn asking(busy: bool, since: Option<Duration>) -> bool {
+    busy && since.is_none_or(|s| s < ASK_MOST)
+}
+
 fn limits_anew(pressed: bool) {
     if super::shots::active() || super::film::on() {
         return;
@@ -306,7 +326,8 @@ fn limits_anew(pressed: bool) {
     // Opened and closed a few times, once is enough.
     let ask = with_app(|a| {
         let x = &mut a.extras;
-        let ask = !x.limits_busy && (pressed || x.limits_asked.is_none_or(|t| t.elapsed().as_secs() >= 10));
+        let busy = asking(x.limits_busy, x.limits_asked.map(|t| t.elapsed()));
+        let ask = !busy && (pressed || x.limits_asked.is_none_or(|t| t.elapsed().as_secs() >= 10));
         if ask {
             (x.limits_busy, x.limits_asked) = (true, Some(Instant::now()));
             redraw(a, &["limits"]);
@@ -433,6 +454,11 @@ pub fn tick() {
         go
     };
     let (w, l, o) = with_app(|a| {
+        // An asking that never came back is over, and its ring of dots with it.
+        if a.extras.limits_busy && !asking(true, a.extras.limits_asked.map(|t| t.elapsed())) {
+            a.extras.limits_busy = false;
+            redraw(a, &["limits"]);
+        }
         let x = &mut a.extras;
         (due(weather && !quiet, &mut x.weather_due, OFTEN), due(limits && !quiet, &mut x.limits_due, Duration::from_secs(60)), due(others, &mut x.others_due, OFTEN))
     })
@@ -1019,6 +1045,14 @@ pub fn shot_five() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_asking_that_never_came_back_is_over() {
+        let s = |n| Some(Duration::from_secs(n));
+        assert!(asking(true, s(0)) && asking(true, s(30)), "Claude Code may take its time");
+        assert!(!asking(true, s(90)) && !asking(true, s(4000)), "or the limits would never be asked for again");
+        assert!(!asking(false, s(0)) && !asking(false, None));
+    }
 
     #[test]
     fn a_timer_outlives_hull() {

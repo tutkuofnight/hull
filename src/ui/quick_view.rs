@@ -8,6 +8,7 @@ use super::draw::{self, R, Text, icon, round, theme};
 use super::line::Line;
 use super::extras::{self, Tell};
 use super::quick::{Act, Detail, Snapshot};
+use super::update::Stage;
 use crate::sys::{self, bt, extra, media::Now, mixer, status::RadioOn, wifi};
 
 pub const W: f32 = 340.0;
@@ -42,6 +43,8 @@ const LIST_END: f32 = 10.0;
 /// The grid's foot: its height, and how far its buttons stay from the panel's corner.
 const FOOT_H: f32 = 32.0;
 const FOOT_END: f32 = 10.0;
+/// The line above it while a newer Hull waits.
+const UPDATE_H: f32 = 48.0;
 /// The buttons that turn the PC off, under it.
 const POWER_H: f32 = 36.0;
 /// A line in a large tile.
@@ -123,6 +126,8 @@ pub struct View {
     pub limit_emails: bool,
     pub limits_busy: bool,
     pub limit_waits: bool,
+    /// The newer Hull that waits to be put in, and how that stands.
+    pub update: Option<(sys::update::Version, Stage)>,
 }
 
 impl View {
@@ -262,7 +267,8 @@ pub fn grid_height(v: &View) -> (f32, f32, f32) {
         // The dots, and the row under them.
         (_, true) => 10.0 + 14.0,
         _ => 10.0,
-    } + if v.editing { 0.0 } else { FOOT_H + if v.power_open { GAP + POWER_H + PAD } else { FOOT_END } };
+    } + if v.update.is_some() { UPDATE_H + GAP } else { 0.0 }
+        + if v.editing { 0.0 } else { FOOT_H + if v.power_open { GAP + POWER_H + PAD } else { FOOT_END } };
     let shown = all.min((v.room - head - foot).max(120.0));
     (head + shown + foot, all, shown)
 }
@@ -1797,6 +1803,10 @@ pub fn paint_grid(c: &mut draw::Canvas, v: &View, page_x: f32, hits: &mut Vec<(R
         y += 14.0;
     }
 
+    if let Some((new, stage)) = &v.update {
+        update_line(c, v, *new, stage, R::new(x0, y, INNER, UPDATE_H), hits);
+        y += UPDATE_H + GAP;
+    }
     if !v.editing {
         footer(c, v, x0, y, hits);
     }
@@ -1919,6 +1929,36 @@ pub fn controls(c: &mut draw::Canvas, v: &View, placed: &[Placed], hits: &mut Ve
     }
     hits.extend(badges);
     hits.extend(slots);
+}
+
+/// A newer Hull is out: its button puts it in, and the line then says how that goes.
+fn update_line(c: &mut draw::Canvas, v: &View, new: sys::update::Version, stage: &Stage, r: R, hits: &mut Vec<(R, Act)>) {
+    let new = sys::update::name(new);
+    let (title, sub, button) = match stage {
+        Stage::Out => (format!("Hull {new} is out"), String::new(), "Update"),
+        Stage::Installing => (format!("Updating to Hull {new}…"), String::new(), ""),
+        Stage::Failed(why) => (format!("Could not update to {new}"), why.clone(), "Try again"),
+    };
+    c.card(r, round::CARD, false, 0.0);
+    c.app_mark(R::new(r.x + 10.0, r.cy() - 14.0, 28.0, 28.0));
+    let mut end = r.right() - 10.0;
+    if button.is_empty() {
+        c.spinner(end - 10.0, r.cy(), 7.0, theme::muted());
+        end -= 28.0;
+    } else {
+        let w = draw::measure(button, &Text::new(12.0, theme::text()).w(600)).ceil() + 24.0;
+        let b = R::new(end - w, r.cy() - 15.0, w, 30.0);
+        pill(c, v, Act::Update, button, b, true, false);
+        hits.push((b, Act::Update));
+        end = b.x - 8.0;
+    }
+    let x = r.x + 48.0;
+    let t = Text::new(13.0, theme::text()).w(600);
+    if sub.is_empty() {
+        c.text(&title, x, r.y, end - x, r.h, &t);
+    } else {
+        name_and_state(c, &title, &sub, R::new(x, r.y, end - x, r.h));
+    }
 }
 
 /// Battery, then edit, lock, settings and power.

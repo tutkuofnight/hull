@@ -204,7 +204,7 @@ fn solidity(glass: u32, blurred: bool) -> f32 {
     1.0 - glass.min(100) as f32 / 100.0 * if blurred { 0.65 } else { 0.42 }
 }
 
-/// The three shapes everything is drawn in (`[look] corners`). Not one shape scaled: each has its own answer for panels,
+/// The four shapes everything is drawn in (`[look] corners`). Not one shape scaled: each has its own answer for panels,
 /// for what is as round as it can be (switches, buttons, pop-ups), and for round buttons.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Shape {
@@ -216,13 +216,23 @@ pub enum Shape {
     Round,
     /// Just as it is given, for what has worked its corners out already (never a setting).
     Exact,
+    /// As Windows 11 draws its own: 8 around what opens over the desktop, 4 around what lies in it, and a switch is a pill
+    /// with a circle in it.
+    Windows,
 }
+
+/// Windows 11's two corners: a window, a flyout or a menu, and a button, a row or a field in one.
+const WIN_OVER: f32 = 8.0;
+const WIN_IN: f32 = 4.0;
+/// Up to this far from its middle to its side, Windows 11 keeps a thing round: a switch, its knob, a slider's handle.
+const WIN_ROUND: f32 = 12.5;
 
 impl Shape {
     pub fn of(name: &str) -> Shape {
         match name {
             "sharp" => Shape::Sharp,
             "round" => Shape::Round,
+            "windows" => Shape::Windows,
             _ => Shape::Soft,
         }
     }
@@ -253,6 +263,12 @@ impl Shape {
             Shape::Round if square && r < half - 0.6 => (r * 1.6).min(half * 0.75).max(r),
             // No more than a panel's contents leave room for.
             Shape::Round => (r * 1.6).min(half).min(30.0f32.max(r)),
+            // A switch or a count stays a pill; a longer thing that asks to be one is a button, and gets a button's corner. So
+            // does an upright one, the first part of a slider, and a round button.
+            Shape::Windows if r >= half - 0.6 && half <= WIN_ROUND && w >= h - 0.6 && w <= h * 2.5 => half,
+            Shape::Windows if square && r >= half - 0.6 => WIN_IN.min(half),
+            Shape::Windows if r >= round::SMALL - 0.5 => WIN_OVER.min(half),
+            Shape::Windows => WIN_IN.min(half),
         }
     }
 
@@ -261,6 +277,7 @@ impl Shape {
         match self {
             Shape::Sharp => (r * 0.22).min(4.0),
             Shape::Soft if r > LINE_HALF => r * SOFT,
+            Shape::Windows if r > WIN_ROUND => WIN_IN,
             _ => r,
         }
     }
@@ -281,8 +298,9 @@ thread_local! {
 
 fn shape() -> Shape {
     let set = || match CORNERS.load(std::sync::atomic::Ordering::Relaxed) {
-        0 => Shape::Sharp,
-        2 => Shape::Round,
+        x if x == Shape::Sharp as u8 => Shape::Sharp,
+        x if x == Shape::Round as u8 => Shape::Round,
+        x if x == Shape::Windows as u8 => Shape::Windows,
         _ => Shape::Soft,
     };
     OTHER.try_with(|o| o.get()).ok().flatten().unwrap_or_else(set)
@@ -292,10 +310,10 @@ fn corner(w: f32, h: f32, r: f32) -> f32 {
     shape().corner(w, h, r)
 }
 
-/// How round the corners are that an edge-to-edge bar gives the screen.
+/// How round the corners are that an edge-to-edge bar gives the screen. Windows' own taskbar gives it none.
 pub fn screen_corner() -> f32 {
     match shape() {
-        Shape::Sharp => 0.0,
+        Shape::Sharp | Shape::Windows => 0.0,
         Shape::Round => 16.0,
         _ => 10.0,
     }
@@ -1872,7 +1890,11 @@ impl Canvas<'_> {
 
     /// A slider's handle: a circle, or an upright bar, with round ends or square ones.
     pub fn handle(&mut self, cx: f32, cy: f32, r: f32, c: Color, line: Option<f32>) {
-        let w = if shape() == Shape::Round { r } else { r * 0.6 };
+        let w = match shape() {
+            Shape::Round => r,
+            Shape::Windows if r <= WIN_ROUND => r,
+            _ => r * 0.6,
+        };
         self.knob_box(cx, cy, w, r, c, line);
     }
 
@@ -2697,6 +2719,27 @@ mod tests {
                 assert!(gap.abs() < 4.6, "{s:?} {tile}: {gap}");
             }
         }
+    }
+
+    #[test]
+    fn windows_own_corners() {
+        let w = Shape::Windows;
+        assert_eq!(Shape::of("windows"), w);
+        // What opens over the desktop: a panel, a menu, a pop-up that asks to be a pill, the dock as an island.
+        for (x, y, r) in [(360.0, 500.0, round::PANEL), (200.0, 260.0, round::SMALL), (220.0, 44.0, 22.0), (400.0, 52.0, 18.0)] {
+            assert_eq!(w.corner(x, y, r), 8.0, "{x} by {y}, {r}");
+        }
+        // What lies in it: a card, a row, a key, a button and an item of the bar that ask to be pills, a tile of the dock.
+        for (x, y, r) in [(150.0, 52.0, round::CARD), (230.0, 32.0, round::ROW), (40.0, 24.0, round::CHIP), (90.0, 30.0, 15.0), (64.0, 26.0, 13.0), (40.0, 40.0, 40.0 * LOGO_CORNER)] {
+            assert_eq!(w.corner(x, y, r), 4.0, "{x} by {y}, {r}");
+        }
+        // In the control centre: the least a slider is filled, and the round button beside it.
+        assert_eq!((w.corner(24.0, 40.0, round::CARD), w.corner(40.0, 40.0, 20.0)), (4.0, 4.0));
+        // A switch is a pill with a circle in it, and so is a count; a line stays round; a round button is a rounded square.
+        assert_eq!((w.corner(42.0, 24.0, 12.0), w.knob(9.0), w.corner(18.0, 18.0, 9.0)), (12.0, 9.0, 9.0));
+        assert_eq!((w.corner(300.0, 6.0, 3.0), w.knob(26.0)), (3.0, 4.0));
+        // Never more than half, the colour picker's glass is still a circle, and a square app picture is not one.
+        assert_eq!((w.corner(6.0, 30.0, 20.0), w.corner(120.0, 120.0, 60.0), w.corner(42.0, 42.0, 10.0)), (3.0, 60.0, 4.0));
     }
 
     #[test]

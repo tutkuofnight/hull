@@ -1,7 +1,7 @@
 //! `hull --shots <folder> [part]`: opens each of Hull's windows in turn and saves a picture of that window alone, then quits. For
 //! checking the design without capturing the rest of the screen. Layered windows are saved from the picture Hull drew;
 //! the desktop through PrintWindow. `part` takes one part of the tour only: "layout", "control", "edit", "centre", "extras", "search", "clipboard", "shelf", "picker", "settings",
-//! "themes", "dock-corners", "apps", "notes", "corners", "bars", "tips", "view", "keys", "rest" (no pictures: at rest for a while, to measure). `film <script>` films them instead (see `film`).
+//! "themes", "dock-corners", "apps", "notes", "corners", "bars", "tips", "view", "keys", "updates", "welcome", "rest" (no pictures: at rest for a while, to measure). `film <script>` films them instead (see `film`).
 
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Gdi::*;
@@ -54,6 +54,7 @@ enum Win {
     Welcome,
     Capture,
     CaptureEdit,
+    Update,
     /// The top of the screen as it looks: every Hull window there, where it is, over a plain backdrop.
     SceneTop,
     /// The bottom of the screen, the same way.
@@ -1123,6 +1124,25 @@ fn search_steps() -> Vec<Step> {
     v.push(step_(&[], || super::launcher::open_with("reboot")));
     v.push(step_(&[(Win::Launcher, "search-asks")], super::launcher::shot_enter));
     v.push(step_(&[], super::launcher::close));
+    // Pinned apps: a line of them, two, over an icon at the bottom, and one held over another place.
+    for (n, at, name) in [(4, "center", "search-pinned"), (9, "center", "search-pinned-more"), (9, "icon", "search-pinned-icon")] {
+        v.push(step_(&[], look(move |c| (c.search_pinned, c.search_position) = (super::launcher::shot_pins(n), at.into()))));
+        v.push(step_(&[], || super::launcher::open_with("")));
+        v.push(step_(&[(Win::Launcher, name)], || {}));
+        if n == 9 {
+            v.push(step_(&[(Win::Launcher, &format!("{name}-held"))], || super::launcher::shot_hold(3)));
+        }
+        v.push(step_(&[], super::launcher::close));
+    }
+    // In the other sizes, one line and two.
+    for size in ["small", "large"] {
+        for n in [4, 9] {
+            v.push(step_(&[], look(move |c| (c.search_pinned, c.search_pinned_size) = (super::launcher::shot_pins(n), size.into()))));
+            v.push(step_(&[], || super::launcher::open_with("")));
+            v.push(step_(&[(Win::Launcher, &format!("search-pinned-{size}-{n}"))], || {}));
+            v.push(step_(&[], super::launcher::close));
+        }
+    }
     v
 }
 
@@ -1324,7 +1344,7 @@ fn notes_steps() -> Vec<Step> {
 /// What tells the keys and what is worked with them: a tip, the control centre with the keyboard on it, the start button's
 /// menu, the card for a new user.
 fn key_steps() -> Vec<Step> {
-    use super::{power_menu, quick, tips, welcome};
+    use super::{power_menu, quick, tips};
     let press = |keys: &'static [usize]| {
         move || {
             let q = with_app(|a| a.quick.hwnd).unwrap_or_default();
@@ -1335,7 +1355,7 @@ fn key_steps() -> Vec<Step> {
             }
         }
     };
-    vec![
+    let mut v = vec![
         step_(&[(Win::Dock, "keys-dock"), (Win::Top, "keys-bar")], look(|_| {})),
         step_(&[(Win::Tip, "keys-tip")], || tips::shot("Search", "search")),
         step_(&[(Win::Tip, "keys-tip-lines")], || tips::shot("Studio\nInternet access", "")),
@@ -1353,9 +1373,87 @@ fn key_steps() -> Vec<Step> {
             power_menu::toggle_at_start();
         }),
         step_(&[], power_menu::close),
-        step_(&[(Win::Welcome, "keys-welcome")], || welcome::open(vec!["a.exe".into(), "b.exe".into(), "c.exe".into()])),
-        step_(&[(Win::Welcome, "keys-welcome-nothing-pinned")], || welcome::open(vec![])),
+    ];
+    v.extend(welcome_steps());
+    v
+}
+
+/// The card for a new user: its pages as they come, with keys tried, a theme, the choices about updates, what was pinned, the
+/// keyboard on it, nothing to pin, and light.
+fn welcome_steps() -> Vec<Step> {
+    use super::looks;
+    use super::welcome::{self, shot};
+    let pins = || ["a.exe", "b.exe", "c.exe"].map(String::from).to_vec();
+    let page = |name: &str, set: fn(&mut Config), pin: bool, then: Box<dyn Fn()>| {
+        let set = look(set);
+        step_(&[(Win::Welcome, &format!("welcome-{name}"))], move || {
+            set();
+            welcome::open(if pin { pins() } else { vec![] });
+            then();
+        })
+    };
+    fn dress(c: &mut Config, id: &str) {
+        looks::apply(c, looks::find(id).unwrap_or(&looks::LOOKS[0]));
+    }
+    const LAST_PAGE: usize = 2;
+    vec![
+        page("1-keys", |_| {}, true, Box::new(|| {})),
+        page("1-keys-tried", |_| {}, true, Box::new(|| shot(0, &["search", "control", "overview"], false, ""))),
+        page("2-good-to-know", |_| {}, true, Box::new(|| shot(1, &[], false, ""))),
+        page("2-less", |c| (c.clipboard_history, c.dock_shelf) = (false, "off".into()), true, Box::new(|| shot(1, &["color-picker"], false, ""))),
+        page("3-yours", |c| c.updates = "off".into(), true, Box::new(|| shot(LAST_PAGE, &[], false, ""))),
+        page("3-install-pinned-keyboard", |c| c.updates = "install".into(), true, Box::new(|| shot(LAST_PAGE, &[], true, "tell"))),
+        page("3-nothing-pinned", |c| c.updates = "tell".into(), false, Box::new(|| shot(LAST_PAGE, &[], false, "look"))),
+        page("3-ember", |c| dress(c, "ember"), true, Box::new(|| shot(LAST_PAGE, &[], false, ""))),
+        page("1-light", |c| dress(c, "porcelain"), true, Box::new(|| shot(0, &["search"], false, ""))),
+        page("3-light", |c| dress(c, "porcelain"), true, Box::new(|| shot(LAST_PAGE, &[], false, ""))),
     ]
+}
+
+/// A newer Hull: the card under the bar, the line in the control centre, the foot of Settings and its page.
+fn update_steps() -> Vec<Step> {
+    use super::update::{self, News, Stage};
+    use super::{quick, settings, update_card};
+    let v = (9, 0, 0);
+    let stages = || [("out", Stage::Out), ("installing", Stage::Installing), ("failed", Stage::Failed("GitHub could not be reached (0x80072ee7)".into()))];
+    let mut all = vec![step_(&[], look(|_| {}))];
+    for (name, stage) in stages() {
+        all.push(step_(&[(Win::Update, &format!("update-card-{name}"))], move || {
+            update::shot(Some(stage.clone()));
+            update_card::show(News::Out(v));
+        }));
+    }
+    all.push(step_(&[(Win::SceneTop, "update-scene")], move || update::shot(Some(Stage::Out))));
+    all.push(step_(&[(Win::Update, "update-card-in")], move || update_card::show(News::In(v))));
+    all.push(step_(&[(Win::Update, "update-card-back")], move || update_card::show(News::Back(v))));
+    all.push(step_(&[(Win::Update, "update-card-light")], move || {
+        look(|c| (c.background, c.foreground) = (0xf4f4f5, 0x18181b))();
+        update_card::show(News::Out(v));
+    }));
+    all.push(step_(&[], || {
+        look(|_| {})();
+        update_card::close();
+        quick::toggle();
+    }));
+    for (name, stage) in stages() {
+        all.push(step_(&[(Win::Quick, &format!("update-centre-{name}"))], move || {
+            update::shot(Some(stage.clone()));
+            quick::shot(None, "", 0);
+        }));
+    }
+    all.push(step_(&[], || {
+        quick::close(false);
+        settings::open();
+        settings::shot("about", 0.0);
+    }));
+    for (name, stage) in stages() {
+        all.push(step_(&[(Win::Settings, &format!("update-settings-{name}"))], move || update::shot(Some(stage.clone()))));
+    }
+    all.push(step_(&[], || {
+        update::shot(None);
+        settings::close();
+    }));
+    all
 }
 
 /// Every theme: its card and the rest of the page, the dock and bar, the control centre, the search.
@@ -1441,6 +1539,8 @@ pub fn step() {
                 ],
                 "notes" => notes_steps(),
                 "keys" => key_steps(),
+                "updates" => update_steps(),
+                "welcome" => welcome_steps(),
                 "view" => vec![step_(&[(Win::Overview, "task-view")], super::overview::open), step_(&[], super::overview::close)],
                 "use-clipboard" => vec![step_(&[], super::clipboard::try_out), step_(&[], || {})],
                 "use-settings" => vec![step_(&[], || {
@@ -1479,9 +1579,10 @@ pub fn step() {
                 Win::Tip => with_app(|a| a.tips.hwnd).unwrap_or_default(),
                 Win::Capture => super::capture::shot_window(false),
                 Win::CaptureEdit => super::capture::shot_window(true),
+                Win::Update => with_app(|a| a.update.hwnd).unwrap_or_default(),
                 Win::Welcome => with_app(|a| a.welcome.hwnd).unwrap_or_default(),
                 Win::SceneTop | Win::SceneBottom | Win::Scene => {
-                    let wins = with_app(|a| vec![a.taskbar.hwnd, a.peek.hwnd, a.topbar.hwnd, a.island.hwnd, a.osd.hwnd, a.toast.hwnd, a.menu.hwnd, a.notif.panel, a.calendar.hwnd, a.quick.hwnd, a.topbar.flyout_hwnd(), a.ghost.hwnd, a.power.hwnd, a.shelf.hwnd]).unwrap_or_default();
+                    let wins = with_app(|a| vec![a.taskbar.hwnd, a.peek.hwnd, a.topbar.hwnd, a.island.hwnd, a.osd.hwnd, a.toast.hwnd, a.menu.hwnd, a.notif.panel, a.calendar.hwnd, a.quick.hwnd, a.topbar.flyout_hwnd(), a.ghost.hwnd, a.power.hwnd, a.shelf.hwnd, a.update.hwnd]).unwrap_or_default();
                     save_scene(&wins, win, &out, &name);
                     continue;
                 }

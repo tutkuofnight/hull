@@ -259,7 +259,8 @@ fn follow_these(folders: &[Root], tell: &impl Fn(News), first: bool) {
         due[apps_id].changed(Instant::now());
     }
     // An installer is not done when its shortcut is there: the apps are read once more a little later.
-    let mut apps_again: Option<Instant> = None;
+    // Nor is Windows' list of apps sure to be whole right after sign-in.
+    let mut apps_again = first.then(|| Instant::now() + LONGEST);
     let start = Instant::now();
     let (mut regular, mut unwatched) = (start + REGULARLY, start + UNWATCHED);
     loop {

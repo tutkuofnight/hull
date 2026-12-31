@@ -277,7 +277,7 @@ pub fn poll() {
     with_app(|a| {
         let dragging = dragging || a.topbar.dragging();
         // The bar an open panel belongs to stays as long as the panel.
-        let panel = a.quick.pres.open || a.notif.pres.open || a.calendar.open || a.topbar.flyout_open() || a.menu.open || a.power.open || a.shelf.open;
+        let panel = a.quick.pres.open || a.notif.pres.open || a.calendar.open || a.topbar.flyout_open() || a.menu.open || a.power.open || a.shelf.open || a.launcher.open;
         let host = super::screens::host().filter(|_| panel);
         let mut held = false;
         if a.dock_reveal.enabled {

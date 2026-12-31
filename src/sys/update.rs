@@ -89,7 +89,7 @@ pub fn fetch(v: Version) -> Result<PathBuf, String> {
 }
 
 /// Runs the installer, silently. It stops this Hull, so this returns only when it failed. `sign_in`: whether Hull starts at
-/// sign-in, which the installer would otherwise set as it was when Hull was first installed.
+/// sign-in, which the installer would otherwise set as it was when Hull was first installed (it leaves a task that does it alone).
 pub fn install(setup: &Path, sign_in: bool) -> String {
     let tasks = if sign_in { "/TASKS=signin" } else { "/TASKS=" };
     match std::process::Command::new(setup).args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/KEEPPATH=1", tasks]).status() {
@@ -107,15 +107,69 @@ pub fn clean() {
     let _ = std::fs::remove_dir_all(folder());
 }
 
-/// When GitHub was last asked is the time of an empty file, so that starting Hull again does not ask again.
+/// The page that says what is new in a version.
+pub fn notes(v: Version) -> String {
+    format!("https://github.com/{REPO}/releases/tag/v{}", name(v))
+}
+
+/// When GitHub was last asked is the time of a file, so that starting Hull again does not ask again. In it is the newer
+/// version that was found, if there was one.
 fn marker() -> PathBuf {
     std::env::temp_dir().join("hull").join("update-checked")
 }
 
-pub fn mark_checked() {
+pub fn mark_checked(found: Option<Version>) {
     let m = marker();
     let _ = m.parent().map(std::fs::create_dir_all);
-    let _ = std::fs::write(m, b"");
+    let _ = std::fs::write(m, found.map(name).unwrap_or_default());
+}
+
+/// The version that was found when GitHub was last asked, as long as it is newer than this Hull.
+pub fn remembered() -> Option<Version> {
+    let v = parse(&std::fs::read_to_string(marker()).ok()?);
+    v.filter(|v| Some(*v) > parse(env!("CARGO_PKG_VERSION")))
+}
+
+/// What became of an update, as far as the user has been told.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Told {
+    /// That it is out.
+    Out,
+    /// Nothing yet: Hull is putting it in, and the new Hull has to say so.
+    Putting,
+    /// That it is in.
+    In,
+    /// That it did not start, and Hull went back.
+    Back,
+}
+
+const TOLD: [(&str, Told); 4] = [("out", Told::Out), ("putting", Told::Putting), ("in", Told::In), ("back", Told::Back)];
+
+fn told_file() -> PathBuf {
+    crate::aside::data_folder().join("update-told")
+}
+
+/// The last update the user was told of. Kept in a file, as the Hull that puts one in is not the one that says so.
+pub fn told() -> Option<(Told, Version)> {
+    told_in(&std::fs::read_to_string(told_file()).ok()?)
+}
+
+/// Pure.
+fn told_in(s: &str) -> Option<(Told, Version)> {
+    let (word, v) = s.trim().split_once(' ')?;
+    Some((TOLD.iter().find(|t| t.0 == word)?.1, parse(v)?))
+}
+
+fn told_text(t: Told, v: Version) -> String {
+    format!("{} {}", TOLD.iter().find(|x| x.1 == t).map_or("", |x| x.0), name(v))
+}
+
+pub fn mark_told(t: Told, v: Version) {
+    let f = told_file();
+    let written = f.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::write(&f, told_text(t, v)));
+    if let Err(e) = written {
+        crate::log!("update: could not note what was told: {e}");
+    }
 }
 
 pub fn checked_within(secs: u64) -> bool {
@@ -159,6 +213,16 @@ mod tests {
         assert!(parse(env!("CARGO_PKG_VERSION")).is_some(), "Hull knows its own");
         assert_eq!(tag(r#"{"id": 1, "tag_name": "v1.2.3", "assets": [{"name": "a"}]}"#), Some((1, 2, 3)));
         assert_eq!(tag(r#"{"message": "Not Found"}"#), None);
+    }
+
+    #[test]
+    fn what_was_told_is_read_back() {
+        for (_, t) in TOLD {
+            assert_eq!(told_in(&told_text(t, (3, 2, 0))), Some((t, (3, 2, 0))));
+        }
+        for bad in ["", "in", "in 3.2", "over 3.2.0"] {
+            assert_eq!(told_in(bad), None, "{bad}");
+        }
     }
 
     #[test]

@@ -73,12 +73,13 @@ pub fn windows(cx: &Cx, a: &[&str]) -> Res {
     }
 }
 
-/// How the dock keeps an app: a program's path or a Store app's ID.
+/// How the dock keeps an app: a program's path, a Store app's ID, or its name in "All apps" (`pins::is_program`).
 fn pin_of(e: &list::Entry) -> Option<String> {
     match &e.target {
         list::Target::Packaged(id) => Some(id.clone()),
         list::Target::Path(p) => Some(p.clone()),
-        list::Target::Shell(_) => e.link.as_ref().map(|l| l.0.clone()),
+        // Its program; of an app that has none (a game's shortcut from Steam), the name "All apps" has for it.
+        list::Target::Shell(s) => Some(e.link.as_ref().map(|l| l.0.clone()).filter(|p| p.to_lowercase().ends_with(".exe")).unwrap_or_else(|| s.clone())),
     }
 }
 

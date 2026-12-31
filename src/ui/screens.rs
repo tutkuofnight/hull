@@ -65,20 +65,35 @@ pub fn forget_anchor() {
 /// Where a panel goes now: at what was just clicked; else at the first of `items` that is on a bar or the dock; else at the
 /// end of whichever bar shows; else the top right corner. Its bar is kept shown while it is open (see `host`).
 pub fn panel_anchor(items: &[&str]) -> Anchor {
-    let a = ANCHOR.with(|a| a.take()).filter(|(_, t)| t.elapsed().as_millis() < 1500).map(|(a, _)| a).unwrap_or_else(|| default_anchor(items));
+    let a = clicked().unwrap_or_else(|| default_anchor(items));
     HOST.with(|h| h.set(a.host));
     a
 }
 
+/// The same for what goes to one of `items` or to no bar at all: what was just clicked, else the first of them that is on a
+/// bar or the dock of the screen `s`, else nothing (with no `items`, always).
+pub fn icon_anchor(items: &[&str], s: &RECT) -> Option<Anchor> {
+    let a = clicked().filter(|_| !items.is_empty()).or_else(|| at_item(items, s));
+    HOST.with(|h| h.set(a.and_then(|a| a.host)));
+    a
+}
+
+/// The item that was clicked just now, once.
+fn clicked() -> Option<Anchor> {
+    ANCHOR.with(|a| a.take()).filter(|(_, t)| t.elapsed().as_millis() < 1500).map(|(a, _)| a)
+}
+
+fn at_item(items: &[&str], s: &RECT) -> Option<Anchor> {
+    items.iter().find_map(|item| {
+        let bar = super::topbar::item_rect(item, s).map(|(h, r)| anchor_of(h, r, false));
+        bar.or_else(|| super::taskbar::item_rect(item, s).map(|(h, r)| anchor_of(h, r, true)))
+    })
+}
+
 fn default_anchor(items: &[&str]) -> Anchor {
     let s = panel_screen();
-    for item in items {
-        if let Some((h, r)) = super::topbar::item_rect(item, &s) {
-            return anchor_of(h, r, false);
-        }
-        if let Some((h, r)) = super::taskbar::item_rect(item, &s) {
-            return anchor_of(h, r, true);
-        }
+    if let Some(a) = at_item(items, &s) {
+        return a;
     }
     let (dock_empty, bar_empty) = super::config::empty();
     let c = super::config::get();

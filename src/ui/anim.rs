@@ -380,7 +380,18 @@ impl Cascade {
 
     /// How far row `i` has come, 0 to 1.
     pub fn of(&self, i: usize) -> f32 {
-        self.0.map_or(1.0, |start| Curve::Out.ease((clock() - start - i.min(Self::MOST) as f64 * Self::APART) / Self::TAKES) as f32)
+        self.after(i.min(Self::MOST) as f64)
+    }
+
+    /// The same for one of the `n` rows of a long list, closer together: the last one starts when the fifth of a short one
+    /// does, so no part of it stands empty.
+    pub fn of_many(&self, i: usize, n: usize) -> f32 {
+        self.after(4.0 * i as f64 / n.saturating_sub(1).max(4) as f64)
+    }
+
+    /// How far what starts `steps` rows after the first has come.
+    fn after(&self, steps: f64) -> f32 {
+        self.0.map_or(1.0, |start| Curve::Out.ease((clock() - start - steps * Self::APART) / Self::TAKES) as f32)
     }
 
     pub fn moving(&self) -> bool {

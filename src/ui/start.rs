@@ -147,6 +147,7 @@ fn go_on(id: &'static str) {
     if !instead {
         return;
     }
+    super::welcome::tried(id);
     if commands::is_open(id) != Some(true) {
         commands::run(id);
     } else if let Some(h) = with_app(|a| a.launcher.open.then_some(a.launcher.hwnd)).flatten() {
@@ -180,6 +181,7 @@ pub fn tapped() {
     }
     if let Some(id) = command() {
         commands::run(id);
+        super::welcome::tried(id);
         RAN.set(Some((t, commands::is_open(id) != Some(false))));
     }
 }

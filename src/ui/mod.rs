@@ -13,6 +13,8 @@
 //! | Alt+Tab switcher | `switcher` | Alt+Tab (keyboard layer) |
 //! | control centre | `quick` | status cluster, Win+A |
 //! | notifications panel | `notif` | bell, the island, Win+N |
+//! | Hull settings | `settings` | Win+Ctrl+I |
+//! | welcome | `welcome` | the first start, "Show the welcome" |
 //! | snap layouts | `snap_picker` | Win+Z |
 //! | wallpaper | `backdrop` | Shell mode only: beside Explorer the desktop is Windows' own |
 
@@ -70,6 +72,7 @@ pub mod taskbar;
 pub mod tips;
 pub mod topbar;
 pub mod update;
+pub mod update_card;
 
 use std::cell::RefCell;
 use std::sync::Mutex;
@@ -190,6 +193,7 @@ pub struct App {
     pub ghost: ghost::Ghost,
     pub tips: tips::Tips,
     pub welcome: welcome::Welcome,
+    pub update: update_card::UpdateCard,
     /// Most recently activated windows first (from the shell hook).
     pub settings: settings::Settings,
     pub dock_reveal: autohide::Reveal,
@@ -271,6 +275,13 @@ pub fn run(opts: Options) {
     install_ctrl_c();
 
     let shell = mode == Mode::Shell;
+    // Explorer's taskbar goes first, before Hull's windows are made: at sign-in it would show all the while. The guard is
+    // there already and gives it back when Hull dies, `mind_start` when Hull hangs.
+    let hide = opts.hide_taskbar && !shell;
+    if hide {
+        sys::appbar::hide_explorer_taskbar();
+        mind_start();
+    }
     let tb = taskbar::Taskbar::create(shell);
     TASKBAR_HWND.store(tb.hwnd.0 as isize, std::sync::atomic::Ordering::SeqCst);
     let tb_hwnd = tb.hwnd;
@@ -299,6 +310,7 @@ pub fn run(opts: Options) {
         ghost: ghost::Ghost::create(),
         tips: tips::Tips::create(),
         welcome: welcome::Welcome::create(),
+        update: update_card::UpdateCard::create(),
         settings: settings::Settings::create(),
         dock_reveal: autohide::Reveal::new(),
         bar_reveal: autohide::Reveal::new(),
@@ -312,14 +324,21 @@ pub fn run(opts: Options) {
     let top_hwnd = app.topbar.hwnd;
     APP.with(|a| *a.borrow_mut() = Some(app));
     anim::init(tb_hwnd);
+    crate::log!("windows made");
 
     apply_config(&config::get(), true);
+    if !shell {
+        topbar::first_look(top_hwnd);
+        taskbar::first_look(tb_hwnd);
+        crate::log!("bars drawn");
+    }
     topbar::start(top_hwnd);
     taskbar::start(tb_hwnd);
     // A dock and bar on the other screens too, when asked.
     screens::sync();
     island::start();
     quick::screens_changed();
+    crate::log!("bars placed");
     if opts.open_settings {
         settings::open();
     }
@@ -336,8 +355,8 @@ pub fn run(opts: Options) {
             run_startup_once();
         }
     }
-    if opts.hide_taskbar && !shell {
-        sys::appbar::hide_explorer_taskbar();
+    if hide {
+        started();
         // What else Windows' shell shows beside Explorer: its notification banners and snap bar.
         sys::shell_hide::start(opts.banners);
     }
@@ -365,10 +384,7 @@ pub fn run(opts: Options) {
     }
     let _drag_hook = (opts.edge_snap || shell || opts.hide_taskbar).then(|| install_drag_hook(opts.edge_snap || shell));
     // Volume and brightness changes always reach the taskbar (its status text), and the OSD when asked for.
-    if let Err(e) = sys::audio::follow_output(tb_hwnd, WM_HULL_OUTPUT) {
-        crate::log!("changes of the output: {e}");
-    }
-    follow_volume();
+    follow_sound();
     let tbh = tb_hwnd.0 as isize;
     sys::brightness::follow(move |b| unsafe {
         let _ = PostMessageW(Some(HWND(tbh as *mut _)), WM_HULL_BRIGHTNESS, WPARAM(b as usize), LPARAM(0));
@@ -410,6 +426,7 @@ pub fn run(opts: Options) {
     if opts.use_config && opts.quit_after.is_none() && !std::env::args().any(|a| a == "--shots") {
         crate::ipc::serve();
         update::start();
+        sys::sign_in::start();
         spawn("hull-launcher", crate::cli::refresh_launcher);
     }
     crate::log!("ready");
@@ -436,6 +453,45 @@ pub fn run(opts: Options) {
 thread_local! {
     /// Which output is used now, and its volume events.
     static VOLUME: RefCell<(Option<String>, Option<sys::audio::Subscription>)> = const { RefCell::new((None, None)) };
+}
+
+/// How long Windows may be without a taskbar while Hull makes its own.
+const START_MOST: std::time::Duration = std::time::Duration::from_secs(10);
+/// Whether Hull's own bars are there. Held while Explorer's taskbar is given back, so the two never cross.
+static STARTED: Mutex<bool> = Mutex::new(false);
+
+/// Explorer's taskbar is hidden and Hull's bars are not there yet: should they not come soon, it is shown again.
+fn mind_start() {
+    std::thread::spawn(|| {
+        std::thread::sleep(START_MOST);
+        let there = STARTED.lock().unwrap_or_else(|e| e.into_inner());
+        if !*there {
+            crate::log!("starting takes long: Explorer's taskbar shown meanwhile");
+            sys::appbar::show_explorer_taskbar();
+        }
+    });
+}
+
+/// Hull's bars are there: Explorer's taskbar is hidden, whatever happened to it meanwhile.
+fn started() {
+    *STARTED.lock().unwrap_or_else(|e| e.into_inner()) = true;
+    if sys::appbar::is_hidden() { sys::appbar::keep_hidden() } else { sys::appbar::hide_explorer_taskbar() }
+}
+
+/// Hears which output is used, and its volume. Sound may not be ready as Hull starts at sign-in: called again until it is.
+pub fn follow_sound() {
+    thread_local! {
+        static HEARD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+    if HEARD.get() {
+        return;
+    }
+    let h = HWND(TASKBAR_HWND.load(std::sync::atomic::Ordering::SeqCst) as *mut _);
+    match sys::audio::follow_output(h, WM_HULL_OUTPUT) {
+        Ok(()) => HEARD.set(true),
+        Err(e) => crate::log!("changes of the output: {e}"),
+    }
+    follow_volume();
 }
 
 /// Follows the volume of the output that is used now (again, when another one was chosen or plugged in).
@@ -639,6 +695,8 @@ fn on_media_key(vk: u32) {
 fn on_chord(c: u32) {
     if let Some((_, id)) = commands::bindings(&config::get()).into_iter().find(|b| b.0 == c) {
         commands::run(id);
+        // Taking a window to any of the desktops is one thing to the card.
+        welcome::tried(if id.starts_with("window-to-desktop-") { "window-to-desktop-1" } else { id });
     }
 }
 
@@ -893,6 +951,20 @@ pub fn shell_work_area() {
     sys::mode::set_work_area(free_area());
 }
 
+/// An area for windows that is not as it should be: since when it was seen so, how it is and how it should be.
+type Wrong = (std::time::Instant, RECT, RECT);
+
+/// Whether the area is still as wrong as it was seen to be a tick of the clock ago, and what to remember of it. Pure.
+fn still_wrong(seen: Option<Wrong>, work: RECT, want: RECT, now: std::time::Instant) -> (Option<Wrong>, bool) {
+    if taskbar::same(&work, &want) {
+        return (None, false);
+    }
+    match seen {
+        Some((since, a, b)) if taskbar::same(&a, &work) && taskbar::same(&b, &want) => (seen, now.duration_since(since).as_millis() >= 900),
+        _ => (Some((now, work, want)), false),
+    }
+}
+
 /// With Explorer's taskbar hidden, the usable area on the edges Hull uses is ours to know: where the dock or the bar ends,
 /// or the screen's edge when it hides. Explorer works it out from the strips it gave (`appbar`); while it is behind (its
 /// taskbar still held the bottom edge, or it did not answer), maximized windows would stop at an empty strip: put it right.
@@ -914,8 +986,13 @@ pub fn beside_work_area() {
         u.set(v);
         v
     });
-    // While a full-screen app covers the dock, the strip is left as it is.
+    thread_local! {
+        static MADE: RefCell<Vec<std::time::Instant>> = const { RefCell::new(Vec::new()) };
+        static SEEN: std::cell::Cell<Option<Wrong>> = const { std::cell::Cell::new(None) };
+    }
+    // While a full-screen app covers the dock, the strip is left as it is. What was seen before says nothing afterwards.
     if !with_app(|a| a.taskbar.hwnd).is_some_and(|d| unsafe { IsWindowVisible(d).as_bool() }) {
+        SEEN.with(|s| s.set(None));
         return;
     }
     let free = free_area();
@@ -929,28 +1006,17 @@ pub fn beside_work_area() {
         left: if used[2] { free.left } else { work.left },
         right: if used[3] { free.right } else { work.right },
     };
-    if !taskbar::same(&work, &want) {
-        // Explorer may answer a correction with its own idea of the area, and settles after one or two. The first is made at
-        // once; after that only when the area stayed wrong from one tick of the clock to the next, and no more than ten
-        // times a minute, so the two never chase each other.
-        thread_local! {
-            static MADE: RefCell<Vec<std::time::Instant>> = const { RefCell::new(Vec::new()) };
-            static SEEN: std::cell::Cell<Option<(std::time::Instant, (i32, i32, i32, i32))>> = const { std::cell::Cell::new(None) };
-        }
-        let now = std::time::Instant::now();
-        let is = (work.left, work.top, work.right, work.bottom);
+    // Explorer sets the area itself a moment after a bar took its strip, and moves the windows that were maximized or in
+    // the strip; set from here, no window moves. So only an area that stayed wrong from one tick of the clock to the next
+    // is put right, and no more than ten times a minute, so the two never chase each other.
+    let now = std::time::Instant::now();
+    let (seen, stayed) = still_wrong(SEEN.with(|s| s.get()), work, want, now);
+    SEEN.with(|s| s.set(seen));
+    if stayed {
         let go = MADE.with(|m| {
             let mut m = m.borrow_mut();
             m.retain(|t| now.duration_since(*t).as_secs() < 60);
-            let fresh = m.last().is_none_or(|t| now.duration_since(*t).as_secs() >= 3);
-            let stayed = match SEEN.with(|s| s.get()) {
-                Some((since, r)) if r == is => now.duration_since(since).as_millis() >= 900,
-                _ => {
-                    SEEN.with(|s| s.set(Some((now, is))));
-                    false
-                }
-            };
-            let go = m.len() < 10 && (fresh || stayed);
+            let go = m.len() < 10;
             if go {
                 m.push(now);
                 SEEN.with(|s| s.set(None));
@@ -1074,7 +1140,7 @@ pub fn apply_layout_change() {
 pub fn redraw_all() {
     with_app(|a| {
         (a.taskbar.away, a.topbar.away, a.island.away) = (None, None, false);
-        for h in [a.topbar.hwnd, a.island.hwnd, a.taskbar.hwnd, a.quick.hwnd, a.notif.panel, a.launcher.hwnd, a.settings.hwnd] {
+        for h in [a.topbar.hwnd, a.island.hwnd, a.taskbar.hwnd, a.quick.hwnd, a.notif.panel, a.launcher.hwnd, a.settings.hwnd, a.welcome.hwnd] {
             gdi::invalidate(h);
         }
     });
@@ -1387,6 +1453,24 @@ mod tests {
         assert!(comes_back(&away, &[one], dock), "one that cannot be minimized");
         assert!(!comes_back(&away, &[one], one), "one that was opened again");
         assert!(!comes_back(&away, &[new], dock) && !comes_back(&away, &[new], new), "a new one");
+    }
+
+    #[test]
+    fn explorer_has_a_second_to_set_the_area_itself() {
+        let area = |bottom| RECT { left: 0, top: 0, right: 1920, bottom };
+        let (is, want, other) = (area(1080), area(1020), area(1000));
+        let start = std::time::Instant::now();
+        let at = |ms| start + std::time::Duration::from_millis(ms);
+        let (seen, go) = still_wrong(None, is, want, at(0));
+        assert!(seen.is_some() && !go, "just seen");
+        assert!(!still_wrong(seen, is, want, at(500)).1, "Explorer may still be at it");
+        assert!(still_wrong(seen, is, want, at(1000)).1, "it stayed wrong");
+        assert!(still_wrong(seen, want, want, at(1000)).0.is_none(), "right again: forgotten");
+        // Another wrong one, or a dock that went somewhere else meanwhile: a second from then.
+        for (is, want) in [(other, want), (is, other)] {
+            let (seen, go) = still_wrong(seen, is, want, at(1000));
+            assert!(!go && !still_wrong(seen, is, want, at(1500)).1 && still_wrong(seen, is, want, at(2000)).1);
+        }
     }
 
     #[test]

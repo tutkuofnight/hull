@@ -361,7 +361,7 @@ pub fn chord(keys: &[u16]) {
 
 /// Show Desktop: minimize every task window, or restore the ones we minimized.
 /// Whether a process runs as administrator (elevated). A process Hull cannot even ask counts as elevated.
-fn elevated(pid: u32) -> bool {
+pub(super) fn elevated(pid: u32) -> bool {
     use windows::Win32::Foundation::{CloseHandle, HANDLE};
     use windows::Win32::Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation};
     use windows::Win32::System::Threading::{OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION};

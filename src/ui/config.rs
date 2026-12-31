@@ -23,7 +23,7 @@ pub struct Config {
     /// Font families ("" = Segoe UI Variable / JetBrains Mono).
     pub font: String,
     pub mono_font: String,
-    /// How round corners are: "sharp", "soft", "round".
+    /// How round corners are: "sharp", "soft", "round", "windows" (as Windows 11's own).
     pub corners: String,
     /// Text size in percent, 80..=130.
     pub text_size: u32,
@@ -41,10 +41,17 @@ pub struct Config {
     /// What the island may show beside the clock (see `ISLAND_SHOWS`).
     pub island: Vec<String>,
     // [search]
+    /// Where the search opens: "center" (the middle of the screen) or "icon" (at the icon that opens it).
+    pub search_position: String,
     /// Search finds files on every disk Windows keeps an index of, not only in the user's own folders.
     pub search_everywhere: bool,
     /// What the web is searched with (see `ENGINES`), or "off".
     pub search_web: String,
+    /// The apps pinned to the empty search, in order: each as "All apps" names it (a Store app's ID, a path, or the shell's own
+    /// name for a desktop app).
+    pub search_pinned: Vec<String>,
+    /// "small", "medium" or "large": their tiles.
+    pub search_pinned_size: String,
     // [weather]
     /// The place whose weather is shown ("": none, and nobody is asked), and where that is ("52.5200,13.4050").
     pub weather_place: String,
@@ -145,8 +152,9 @@ pub struct Config {
     pub picker_left: String,
     pub picker_right: String,
     // [updates]
-    /// Ask GitHub once a day for a newer Hull, and put it in while nobody is at the PC.
-    pub auto_update: bool,
+    /// What Hull does about newer versions by itself: nothing ("off"), ask GitHub once a day and say so ("tell"), or also put
+    /// them in while nobody is at the PC ("install").
+    pub updates: String,
     // [dock] left / right: the top bar's items, at the dock's ends (as on Windows' taskbar).
     pub dock_left: Vec<String>,
     pub dock_right: Vec<String>,
@@ -555,8 +563,11 @@ impl Default for Config {
             wallpaper_colours: false,
             item_sizes: Vec::new(),
             island: list(&["timer", "event", "in-use", "codes", "shots", "agents"]),
+            search_position: "center".into(),
             search_everywhere: true,
             search_web: "google".into(),
+            search_pinned: Vec::new(),
+            search_pinned_size: "medium".into(),
             weather_place: String::new(),
             weather_at: String::new(),
             fahrenheit: false,
@@ -607,7 +618,7 @@ impl Default for Config {
             picker_format: "hex".into(),
             picker_left: "copy".into(),
             picker_right: "values".into(),
-            auto_update: false,
+            updates: "off".into(),
             dock_left: Vec::new(),
             dock_right: Vec::new(),
             dock_far_left: Vec::new(),
@@ -718,6 +729,8 @@ pub fn reset_page(c: &mut Config, page: &str) -> bool {
         "tools" | "search" | "clipboard" | "picker" => {
             c.search_everywhere = d.search_everywhere;
             c.search_web = d.search_web;
+            c.search_position = d.search_position;
+            c.search_pinned_size = d.search_pinned_size;
             c.clipboard_history = d.clipboard_history;
             c.clipboard_items = d.clipboard_items;
             c.clipboard_days = d.clipboard_days;
@@ -743,11 +756,14 @@ pub fn reset_page(c: &mut Config, page: &str) -> bool {
             c.take_banners = d.take_banners;
             c.take_osd = d.take_osd;
         }
-        "about" | "updates" => c.auto_update = d.auto_update,
+        "about" | "updates" => c.updates = d.updates,
         _ => return false,
     }
     true
 }
+
+/// What `updates` can be.
+pub const UPDATES: [&str; 3] = ["off", "tell", "install"];
 
 /// Accent colours the Settings app offers.
 pub const ACCENTS: [u32; 6] = [0x7c8cff, 0x5eead4, 0xa3e635, 0xfbbf24, 0xf472b6, 0xe4e4e7];
@@ -889,7 +905,7 @@ impl Config {
         o += &format!("accent = \"#{:06x}\"\nbackground = \"#{:06x}\"\nforeground = \"#{:06x}\"\n", self.accent, self.background, self.foreground);
         o += &format!("icon_color = {}   # Hull's logo; \"\" = the accent\n", q(&self.icon_color.map(|c| format!("#{c:06x}")).unwrap_or_default()));
         o += &format!("font = {}        # \"\" = Segoe UI Variable\nmono_font = {}   # \"\" = JetBrains Mono\n", q(&self.font), q(&self.mono_font));
-        o += &format!("corners = {}   # sharp, soft, round\n", q(&self.corners));
+        o += &format!("corners = {}   # sharp, soft, round, windows (as Windows 11's own)\n", q(&self.corners));
         o += &format!("text_size = {}   # percent, 80..130\n", self.text_size);
         o += &format!("clock_24h = {}\nshow_app_name = {}\nreduce_motion = {}\n", b(self.clock_24h), b(self.show_app_name), b(self.reduce_motion));
         o += &format!("glass = {}   # 0..100: how see-through panels and bars are\nwallpaper_colours = {}   # true: background, text and accent come from the wallpaper\n", self.glass, b(self.wallpaper_colours));
@@ -898,7 +914,9 @@ impl Config {
         o += "\n[island]\n";
         o += &format!("shows = {}   # {}\n", l(&self.island), ISLAND_SHOWS.map(|i| i.0).join(", "));
         o += "\n[search]\n";
+        o += &format!("position = {}   # where it opens: center (the middle of the screen), icon (at the icon that opens it)\n", q(&self.search_position));
         o += &format!("everywhere = {}   # files on every disk Windows keeps an index of\nweb = {}   # {}, off\n", b(self.search_everywhere), q(&self.search_web), ENGINES.map(|e| e.0).join(", "));
+        o += &format!("pinned = {}   # apps before all others while nothing is typed: right-click one in the search\npinned_size = {}   # small, medium, large\n", l(&self.search_pinned), q(&self.search_pinned_size));
         o += "\n[weather]\n";
         o += &format!("place = {}   # a town; \"\" = no weather, and nobody is asked\nat = {}   # where that is, found by Hull\nfahrenheit = {}\n", q(&self.weather_place), q(&self.weather_at), b(self.fahrenheit));
         o += "\n[calendar]\n";
@@ -945,7 +963,7 @@ impl Config {
         o += &format!("format = {}   # how the colour picker writes a colour: hex, rgba, oklch, hsl\n", q(&self.picker_format));
         o += &format!("left_click = {}   # copy (in that format), values (shows every format), both\nright_click = {}   # values, copy, cancel\n", q(&self.picker_left), q(&self.picker_right));
         o += "\n[updates]\n";
-        o += &format!("automatic = {}   # ask GitHub once a day, and update while nobody is at the PC\n", b(self.auto_update));
+        o += &format!("automatic = {}   # off, tell (ask GitHub once a day and say so), install (also put it in while nobody is at the PC)\n", q(&self.updates));
         o += "\n[control_centre]\n";
         o += &format!("# {}\n", CONTROLS.iter().map(|c| c.id).collect::<Vec<_>>().join(", "));
         o += "# A size after a colon: s, m, l, xl (\"wifi:m\"). \"|\" begins a new page.\n";
@@ -1075,7 +1093,7 @@ impl Config {
                 ("look", "icon_color") => c.icon_color = hexv(&s),
                 ("look", "font") => c.font = s,
                 ("look", "mono_font") => c.mono_font = s,
-                ("look", "corners") if ["sharp", "soft", "round"].contains(&s.as_str()) => c.corners = s,
+                ("look", "corners") if super::looks::CORNERS.iter().any(|k| k.0 == s) => c.corners = s,
                 ("keys", id) if super::commands::find(id).is_some() => {
                     c.keys.retain(|x| x.0 != id);
                     c.keys.push((id.to_string(), arr().iter().filter_map(|x| super::commands::parse_chord(x)).map(super::commands::chord_name).collect()));
@@ -1096,8 +1114,11 @@ impl Config {
                     }
                 }
                 ("island", "shows") => c.island = arr().into_iter().filter(|x| ISLAND_SHOWS.iter().any(|i| i.0 == x)).collect(),
+                ("search", "position") if ["center", "icon"].contains(&s.as_str()) => c.search_position = s,
                 ("search", "everywhere") => c.search_everywhere = flag(),
                 ("search", "web") if s == "off" || ENGINES.iter().any(|e| e.0 == s) => c.search_web = s,
+                ("search", "pinned") => c.search_pinned = arr(),
+                ("search", "pinned_size") if ["small", "medium", "large"].contains(&s.as_str()) => c.search_pinned_size = s,
                 ("weather", "place") => c.weather_place = s,
                 ("weather", "at") => c.weather_at = s,
                 ("weather", "fahrenheit") => c.fahrenheit = flag(),
@@ -1158,7 +1179,9 @@ impl Config {
                 ("picker", "left_click") if ["copy", "values", "both"].contains(&s.as_str()) => c.picker_left = s,
                 ("picker", "right_click") if ["values", "copy", "cancel"].contains(&s.as_str()) => c.picker_right = s,
                 ("clipboard", "keep_days") => c.clipboard_days = v.parse().unwrap_or(c.clipboard_days).min(3650),
-                ("updates", "automatic") => c.auto_update = flag(),
+                ("updates", "automatic") if UPDATES.contains(&s.as_str()) => c.updates = s,
+                // As it was written when it was a switch.
+                ("updates", "automatic") => c.updates = if flag() { "install" } else { "off" }.into(),
                 ("dock", "left") => c.dock_left = zone(arr()),
                 ("dock", "right") => c.dock_right = zone(arr()),
                 ("dock", "far_left") => c.dock_far_left = zone(arr()),
@@ -1469,7 +1492,7 @@ mod tests {
         c.center = vec![];
         c.takeover = false;
         c.take_banners = false;
-        c.auto_update = true;
+        c.updates = "tell".into();
         (c.clipboard_items, c.clipboard_days) = (500, 0);
         (c.picker_format, c.picker_left, c.picker_right) = ("oklch".into(), "both".into(), "cancel".into());
         c.dnd = true;
@@ -1494,7 +1517,10 @@ mod tests {
         c.set_item_size("cpu", Size::Large);
         c.set_item_size("clock", Size::Medium);
         c.island = vec!["media".into()];
+        c.search_position = "icon".into();
         (c.search_everywhere, c.search_web) = (false, "off".into());
+        c.search_pinned = vec!["Microsoft.WindowsCalculator_8wekyb3d8bbwe!App".into(), r"{6D809377-6AF0-444B-8957-A3773F02200E}\Notes\notes.exe".into()];
+        c.search_pinned_size = "large".into();
         (c.weather_place, c.weather_at, c.fahrenheit) = ("São Paulo".into(), "-23.5500,-46.6300".into(), true);
         (c.calendars, c.remind) = (vec!["https://a.example/b.ics".into(), r"C:\x\y.ics".into()], 0);
         (c.limit_emails, c.limit_folders, c.limits_off) = (true, vec![r"C:\x\.codex-work".into()], vec!["codex".into()]);
@@ -1521,6 +1547,13 @@ mod tests {
         assert_eq!((c.spaces_from.as_str(), c.spaces_empty), ("komorebi", true));
         reset_page(&mut c, "items");
         assert_eq!(c, d);
+    }
+
+    #[test]
+    fn the_switch_for_updates_became_a_choice() {
+        let of = |v: &str| Config::parse(&format!("[updates]\nautomatic = {v}\n")).updates;
+        assert_eq!([of("true"), of("false"), of("\"tell\""), of("\"install\""), of("\"often\"")], ["install", "off", "tell", "install", "off"]);
+        assert_eq!(Config::default().updates, "off", "Hull goes online only when somebody asks it to");
     }
 
     #[test]

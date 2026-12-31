@@ -38,7 +38,7 @@ Airplane switches both radios off and back to how they were.
 
 Everything Hull Settings changes is saved to one plain TOML file, `%APPDATA%\Hull\hull.toml`, and applied at once. Hull
 watches the file, so a change saved by hand, or by an agent, applies the same way. A save that is cut short leaves the
-settings as they were. Open Settings from the control centre, the search palette ("Hull settings"),
+settings as they were. Open Settings with Win+Ctrl+I, from the control centre, the search palette ("Hull settings"),
 or `hull settings` (which starts Hull with the saved settings when it is not running).
 
 ```toml
@@ -47,7 +47,7 @@ accent = "#7c8cff"
 background = "#141417"   # panels and bars; every grey and border is mixed from it and the foreground
 foreground = "#fafafa"   # text and icons (a light background and dark foreground give a light theme)
 font = ""                # "" = Segoe UI Variable; any installed family
-corners = "soft"         # sharp (squares) | soft (rounded rectangles) | round (pills and circles)
+corners = "soft"         # sharp (squares) | soft (rounded rectangles) | round (pills and circles) | windows (as Windows 11's own: 8 on panels, 4 on buttons)
 mono_font = ""           # "" = JetBrains Mono
 text_size = 100          # percent, 80..130
 clock_24h = true
@@ -104,8 +104,11 @@ empty = false            # true: a tiling program's workspaces without a window 
 shows = ["timer", "event", "in-use", "codes", "shots", "agents"]  # and "media"
 
 [search]
+position = "center"      # where it opens: center (the middle of the screen) | icon (at the icon that opens it)
 everywhere = true        # files on every disk Windows keeps an index of
 web = "google"           # google | duckduckgo | bing | brave | off
+pinned = []              # apps before all others while nothing is typed: right-click one in the search
+pinned_size = "medium"   # small | medium | large
 
 [weather]
 place = ""               # empty: nobody is asked
@@ -187,15 +190,29 @@ The Settings window has eleven pages:
   Delete puts a setting back (or takes an item off), Ctrl+left and right move an item in the picture, Ctrl+Tab or
   Ctrl+1 to 9 change the page, Esc leaves the search, then the window.
 
-**Updates** (Settings > Updates and about) are off at first, and Hull then goes online only when you press Check. With "Update
-automatically" on, Hull asks GitHub once a day for a newer release. Once nobody has touched the PC for five minutes and
-nothing is full-screen, it downloads the installer, compares it with the release's `SHA256SUMS` and runs it. The dock and
-the bar are gone for a few seconds, then the new Hull starts. Only a Hull that its installer put there can do this, not the
-portable zip or your own build.
+**Start when I sign in** (Settings > System) makes a task in Windows' Task Scheduler (`Hull_` and your account's number), which
+starts Hull as soon as you sign in. Windows starts the apps in Task Manager's "Startup apps" list only many seconds later, so
+Hull is not in that list: switch it off in Hull's Settings. An older Hull's entry in that list is moved to the task once the new
+Hull has run for two minutes, unless you had switched it off there: then it stays off. Where Windows does not let Hull make
+the task, the entry in the list does the work. `hull probe sign-in` says which of the two is there. Should Hull ever not come
+up, `Get-ScheduledTask Hull_* | Unregister-ScheduledTask` in PowerShell takes the task away.
+
+**Updates** (Settings > Updates and about; `[updates] automatic`) are off at first, and Hull then goes online only when you
+press Check. The other two choices ask GitHub once a day for a newer release:
+
+- **Tell me** (`tell`): a card under the bar says once for each version that it is out, with what is new, Later and Update.
+  It waits while Do not disturb is on, something is full-screen or nobody is at the PC, and goes by itself after 20 seconds.
+- **Install while I'm away** (`install`): once nobody has touched the PC for five minutes and nothing is full-screen, Hull
+  puts it in.
+
+A version that was found waits in the control centre and at the foot of Settings, whichever choice is on, until you press
+Update there. Hull then downloads the installer, compares it with the release's `SHA256SUMS` and runs it. The dock and the bar
+are gone for a few seconds, then the new Hull starts and says once that it is there. Only a Hull that its installer put there
+can do this, not the portable zip or your own build.
 
 Before the installer runs, Hull puts a copy of itself aside (`%LOCALAPPDATA%\Hull\previous`), which waits for the new one. If
 that does not come up within 45 seconds, or dies or hangs in its first 20, the copy puts the old Hull back and starts it.
-Settings then says so, and that version is not put in again by itself.
+A card and Settings then say so, and that version is not put in again by itself.
 
 `hull settings <page>` and `hull reset <page>` take the ids `layout`, `look`, `island`, `control`, `notifications`, `day`,
 `tools`, `shortcuts`, `system` and `about`. A part of a page works too (`dock`, `topbar`, `items`, `weather`, `calendar`, `search`,
@@ -317,9 +334,15 @@ Accounts are added and removed in Settings, under **AI limits**. Each shows its 
 - **Rest on an icon** for half a second and its name shows, with its shortcut: on the bar and at the dock's ends, for tray
   icons (their program's own tip), pinned apps that are not running, and the control centre's buttons that have only a
   picture. The next icon's shows at once. An open app shows its windows instead.
-- **The first time Hull runs**, a card names the keys to know and how to leave Hull. It offers to put the apps pinned to
-  Windows' taskbar on the dock; Windows' own pins stay as they are. (A site pinned as an app is left out.) It comes once,
-  and never to somebody who already has a settings file.
+- **The first time Hull runs**, a card of three pages welcomes you. It comes by itself once, and never to somebody who already
+  has a settings file. "Show the welcome" in the search and in Settings > Updates and about brings it back.
+  - **Welcome to Hull**: the keys to know, and how to leave Hull. The card stays while you try them, and one you pressed gets a
+    tick.
+  - **Good to know**: what is easy to miss, such as the clipboard history, the shelf and right clicks. What you turned off is
+    left out.
+  - **Make it yours**: the ten themes, put on at once; the apps pinned to Windows' taskbar, to have them on the dock too
+    (Windows' own pins stay as they are, and a site pinned as an app is left out); and what Hull should do about newer
+    versions, which is Off until you choose.
 - **What cannot be opened** is said by the island. A no to Windows' question about making changes is not a failure.
 
 ## The control centre
@@ -341,6 +364,11 @@ Accounts are added and removed in Settings, under **AI limits**. Each shows its 
 
 ## What search finds
 
+With nothing typed, all apps. A right click on one has **Pin to search**: pinned apps are tiles at the beginning of that list,
+and the first one is chosen, so Win and then Enter starts it. The arrows go through the tiles and on into the list. Drag a tile
+to put it elsewhere among them; a right click unpins it. Settings > Search and tools > Pinned app size makes them smaller or
+larger.
+
 Apps, and every file and folder in your own folder (`C:\Users\you`), with Documents, Pictures and so on where they are
 somewhere else. Left out is what nobody looks for:
 
@@ -353,13 +381,24 @@ somewhere else. Left out is what nobody looks for:
 It goes twelve folders deep and keeps 200,000 names at most. New ones, and ones that were renamed or deleted, are noticed as they come and go,
 with no restart: Windows says that something changed, and a few seconds later Hull looks again.
 
+Where the search opens is a setting (Settings > Search and tools > Opens): in the middle of the screen, or beside its icon,
+wherever that is: the search item of the bar or the dock, else the start button. Over an icon low on the screen the box is at
+the bottom and the results go up from it, the best one next to the box.
+
 Files anywhere else come from Windows' own index, a moment after you stop typing, below the rest. Which places it has is set in
 Windows' settings, under Searching Windows. The last row takes the words to the web in your browser; nothing is sent before
 you choose it. An address such as `github.com/vyeos` opens as one.
 
+The box takes text as any other does: the arrows, Home and End move in it (with Shift they choose), Ctrl+A, C, X and V,
+a click, a drag, a double click on a word.
+
 **A right click** (or Shift+F10) on an app or a file: open, run as administrator, pin to the dock, show in folder, copy its
 path, uninstall. Uninstall asks once more and then starts the app's own uninstaller; when Hull is not sure which that is (and
 for Store apps) it opens Windows' list of apps.
+
+Every app can be pinned to the dock from there. The dock keeps a program or a Store app, and its windows gather on the
+pin. An app that is neither (a game's shortcut from Steam, a console) is kept by its name in "All apps": the pin starts
+it, and its windows stand beside the pin.
 
 ## Commands about the app in front, sound, drives and text
 
@@ -457,8 +496,8 @@ With no options Hull takes over what Settings says, which is everything until yo
 same, ignoring the settings). `hull stop` stops it; everything it changed is undone.
 
 `hull selftest takeover` checks it: Explorer's taskbar hidden, Hull's taskbar shown, maximized windows stop
-at Hull's taskbar, Win opens Hull's launcher (not Start), tray icons go to Hull rather than Explorer, a Store app starts,
-and Explorer's taskbar is as before when Hull stops. 8/8 pass. This is the approach RustyFiles' dock and Seelen UI use.
+at Hull's taskbar and follow it to every edge, Win opens Hull's launcher (not Start), tray icons go to Hull rather than Explorer, a Store app starts,
+and Explorer's taskbar is as before when Hull stops. 13/13 pass. This is the approach RustyFiles' dock and Seelen UI use.
 Explorer's memory is not saved this way (it still runs), only its surfaces are replaced.
 
 ## Two modes
@@ -493,13 +532,13 @@ With RustyFiles' Dock on, leave `--tray-host`, `--alt-tab` and `--win-keys` off:
 hooks those keys, and the two fight over them.
 
 Shortcuts with `--win-keys`: Win (search), Win+E (files), Win+D (desktop), Win+S (search), Win+A (control centre),
-Win+N (notifications), Win+Z (snap layouts), Win+M (minimise all), Win+Shift+M (bring them back), Win+1..9 and 0 (dock apps),
+Win+N (notifications), Win+Ctrl+I (Hull settings), Win+Z (snap layouts), Win+M (minimise all), Win+Shift+M (bring them back), Win+1..9 and 0 (dock apps),
 Win+Ctrl+1..9 (the window in front to that desktop). Win+arrows are Windows' own snapping (Hull's in Shell mode, halves only).
 While a window that runs as administrator is in front, Windows tells Hull of no key: Win then opens Windows' Start, and Hull
 takes its place as soon as it comes. Ctrl+Esc always opens Windows' own.
 
 Other commands: `hull selftest <part>` (see below), `hull probe <part>` (tries one part with no UI: mode, tasks, apps, search, audio, brightness, status,
-notify, startup, taskbars, tray, update, all), `hull startup` (lists startup apps; `--run` starts them, Shell mode only),
+notify, startup, sign-in, taskbars, tray, update, limits, pins, all), `hull startup` (lists startup apps; `--run` starts them, Shell mode only),
 `hull settings`, `hull stop`, `hull --restore` (brings Explorer's taskbar back if anything went wrong), `hull --shots <folder>` (saves a picture of each
 window and quits; nothing is taken over). `--shots <folder> use-clipboard`, run twice with `LOCALAPPDATA` naming a folder with `hull-test` in its path, tells whether
 saved clipboard entries come back. `--shots <folder> use-settings` tries the Settings window out, only with
@@ -572,7 +611,7 @@ account whose shell is set to Hull, or exiting Explorer for a few minutes.
   colour; the space between them is see-through and click-through.
 - **floating**: one bar with a gap around it.
 - **hanging**: each part grows out of the screen's edge, flat there and rounded on the other side.
-- **bar**: one bar from edge to edge. The screen below it gets rounded corners.
+- **bar**: one bar from edge to edge. The screen below it gets rounded corners (none with `sharp` or `windows` corners).
 - **clear**: no background, only a faint shade behind the text so that it can be read on any wallpaper.
 
 On a bar in one piece (floating, bar, clear) the date and time are on the bar itself, and there is no island.

@@ -64,8 +64,9 @@ Source: "{#SourceDir}\JetBrainsMono-LICENSE"; DestDir: "{app}"; Flags: ignorever
 Name: "{autoprograms}\Hull"; Filename: "{app}\hull.exe"; Comment: "Start Hull, or open its settings when it runs"
 
 [Registry]
-; The same value Settings > System > Start when I sign in writes.
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Hull"; ValueData: """{app}\hull.exe"""; Tasks: signin
+; Hull moves this to a task of its own, which starts it sooner, once it has run for two minutes (src/sys/sign_in.rs). Not
+; written where that task is there already: Hull would be started twice.
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Hull"; ValueData: """{app}\hull.exe"""; Tasks: signin; Check: NoSignInTask
 ; `hull` in any new terminal.
 Root: HKCU; Subkey: "Environment"; ValueType: expandsz; ValueName: "Path"; ValueData: "{olddata};{app}"; Check: NeedsAddPath(ExpandConstant('{app}'))
 
@@ -81,6 +82,14 @@ var
 function StartAgain: Boolean;
 begin
   Result := WasRunning and WizardSilent;
+end;
+
+// Asked of the hull.exe that was just installed.
+function NoSignInTask: Boolean;
+var
+  Code: Integer;
+begin
+  Result := not (Exec(ExpandConstant('{app}\hull.exe'), 'sign-in by-task', '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0));
 end;
 
 function NeedsAddPath(Dir: String): Boolean;
@@ -139,6 +148,8 @@ begin
     StopHull(Dir);
     // Whatever a Hull that crashed left hidden.
     Exec(Dir + '\hull.exe', '--restore', Dir, SW_HIDE, ewWaitUntilTerminated, Code);
+    // The task that starts it at sign-in.
+    Exec(Dir + '\hull.exe', 'sign-in off', Dir, SW_HIDE, ewWaitUntilTerminated, Code);
     if RegQueryStringValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Run', 'Hull', Run) then
       if Pos(Uppercase(Dir), Uppercase(Run)) > 0 then
         RegDeleteValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Run', 'Hull');

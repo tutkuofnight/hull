@@ -25,9 +25,17 @@ pub fn run(part: &str, args: &[String]) {
             }
         }
         "startup" => startup(),
+        "sign-in" => println!("{}", sys::sign_in::said()),
         "taskbars" => taskbars(),
         "tray" => tray(args),
         "update" => update(),
+        "limits" => limits(),
+        "pins" => {
+            // What Windows' own taskbar has pinned, in its order, as Hull would pin it.
+            for p in sys::taskpins::read(&sys::apps::list_apps()) {
+                println!("{p}");
+            }
+        }
         "all" => {
             for p in ["mode", "tasks", "audio", "brightness", "status", "notify", "startup", "taskbars"] {
                 println!("\n===== {p} =====");
@@ -37,7 +45,7 @@ pub fn run(part: &str, args: &[String]) {
             apps(&["10".to_string()]);
         }
         _ => {
-            eprintln!("unknown part '{part}'. Parts: mode tasks apps files search audio brightness status notify startup taskbars tray update all");
+            eprintln!("unknown part '{part}'. Parts: mode tasks apps files search audio brightness status notify startup sign-in taskbars tray update limits pins all");
         }
     })
 }
@@ -50,6 +58,27 @@ fn update() {
     if let Some(v) = u::parse(env!("CARGO_PKG_VERSION")) {
         println!("this version's installer, downloaded and checked: {:?}", u::fetch(v));
         u::clean();
+    }
+}
+
+/// Where Claude Code and Codex are, what each Claude Code answers when asked for its limits, and what is written down.
+/// Addresses are the user's: only how they begin is printed. Nothing is written.
+fn limits() {
+    use sys::limits as l;
+    let c = crate::ui::config::read_file().limits_choice();
+    for p in l::places(&c) {
+        println!("{} in {} ({}, {:?}, signed in: {})", p.name(), p.folder.display(), if p.usual { "its usual folder" } else { "one more" }, p.link, if p.email.is_empty() { "not known".into() } else { l::masked(&p.email) });
+        if p.tool == l::Tool::Claude {
+            let t = std::time::Instant::now();
+            match l::ask_claude(&p.folder, p.usual) {
+                Ok(v) => println!("  asked, {:?}: {}", t.elapsed(), l::Account { windows: v, ..Default::default() }.said()),
+                Err(e) => println!("  asked, {:?}: {e}", t.elapsed()),
+            }
+        }
+    }
+    println!("written down in {}:", l::folder().display());
+    for a in l::read(&c) {
+        println!("  {} ({}): {}", a.name, a.id, a.said());
     }
 }
 
