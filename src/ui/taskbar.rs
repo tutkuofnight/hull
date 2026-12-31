@@ -859,8 +859,9 @@ fn render_view(a: &mut App, vi: usize) {
         Some(Hit::Item(x)) => Some(x),
         _ => None,
     };
-    let (dh, dp) = (item(a.taskbar.views[vi].hover), item(a.taskbar.views[vi].pressed));
-    let mut ictx = super::topbar::item_ctx(a, dh, dp, true);
+    let (dh, dp, monitor) = (item(a.taskbar.views[vi].hover), item(a.taskbar.views[vi].pressed), a.taskbar.views[vi].monitor);
+    let mut ictx = super::topbar::item_ctx(a, dh, dp, true, &monitor);
+    let desks_moving = cfg.zone_of("desktops").is_some_and(|z| z > 2) && a.topbar.desks_moving();
     let target = super::itemdrag::target();
     let shelf = super::shelf::tile(a);
     let tb = &mut a.taskbar;
@@ -949,7 +950,7 @@ fn render_view(a: &mut App, vi: usize) {
         v.mag.to(if on { 1.0 } else { 0.0 }, if on { 140 } else { 220 }, Curve::Out);
     }
     let mag = v.mag.value();
-    let mut moving = reveal_moving || !v.mag.done();
+    let mut moving = reveal_moving || desks_moving || !v.mag.done();
     // The pointer stays where it last was while magnification eases out.
     if let Some(x) = v.mouse_x {
         v.last_x = x;
