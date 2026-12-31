@@ -6,6 +6,7 @@
 //! looks only when it is nudged: at its start, when the setting changes, when komorebi makes its socket or a program puts an
 //! icon in the tray (that is how these two are seen to start), and when a window opens or comes to the front.
 
+mod glazewm;
 pub mod komorebi;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -163,7 +164,7 @@ fn follow(i: usize) {
         }
         was_there = match i {
             0 => komorebi::follow(|v| said(i, v)),
-            _ => false,
+            _ => glazewm::follow(glazewm::PORT, |v| said(i, v)),
         };
         if was_there {
             break;
@@ -195,7 +196,8 @@ fn said(i: usize, v: Vec<Screen>) {
 pub fn go(to: Go) {
     crate::ui::spawn("hull-workspaces-go", move || match to {
         Go::Komorebi(monitor, workspace) => komorebi::go(monitor, workspace),
-        Go::Glaze(_) | Go::Desktop(_) => {}
+        Go::Glaze(messages) => glazewm::go(glazewm::PORT, &messages),
+        Go::Desktop(_) => {}
     });
 }
 
