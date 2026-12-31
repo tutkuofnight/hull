@@ -1107,6 +1107,10 @@ pub fn apply_config(c: &config::Config, first: bool) {
     }
     taskbar::load_start_image(c);
     topbar::look_for_workspaces();
+    if !first {
+        // Whose workspaces show, and which, may have changed.
+        topbar::refresh();
+    }
     // Clipboard history switched on or off. Off, nothing new is kept; what was kept stays until it is deleted.
     thread_local! {
         static CLIP: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };

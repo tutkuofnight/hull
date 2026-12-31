@@ -19,9 +19,9 @@ const PATIENCE: i32 = 3000;
 const EVENTS: &str = "sub --events focus_changed focused_container_moved workspace_activated workspace_deactivated workspace_updated window_managed window_unmanaged monitor_added monitor_updated monitor_removed user_config_changed";
 const ASK: &str = "query monitors";
 
-/// Tells what GlazeWM's workspaces are, now and whenever they change, until it ends. False: it could not be asked. Waits: on
-/// a thread of its own.
-pub fn follow(port: u16, mut told: impl FnMut(Vec<Screen>)) -> bool {
+/// Tells what GlazeWM's workspaces are, now and whenever they change, until it ends or `told` says that it is enough. False:
+/// it could not be asked. Waits: on a thread of its own.
+pub fn follow(port: u16, mut told: impl FnMut(Vec<Screen>) -> bool) -> bool {
     let Some(c) = Connection::new(port) else { return false };
     if !c.command(EVENTS) || !c.send(ASK) {
         return false;
@@ -32,8 +32,10 @@ pub fn follow(port: u16, mut told: impl FnMut(Vec<Screen>)) -> bool {
     let (mut asked, mut again) = (true, false);
     while let Some(m) = c.next() {
         if is_answer(&m) {
-            if let Some(v) = read(&m) {
-                told(v);
+            if let Some(v) = read(&m)
+                && !told(v)
+            {
+                break;
             }
             asked = false;
         } else {
@@ -302,7 +304,7 @@ mod tests {
     fn following(port: u16) -> (Receiver<Vec<Screen>>, Receiver<bool>) {
         let ((tell, told), (end, ended)) = (channel(), channel());
         std::thread::spawn(move || {
-            let _ = end.send(follow(port, |v| drop(tell.send(v))));
+            let _ = end.send(follow(port, |v| tell.send(v).is_ok()));
         });
         (told, ended)
     }
@@ -331,6 +333,25 @@ mod tests {
         assert!(told.recv_timeout(SOON).unwrap()[0].spaces[1].here);
         go_on.send(()).unwrap();
         assert!(ended.recv_timeout(SOON).unwrap(), "it was connected");
+    }
+
+    #[test]
+    fn it_is_left_when_nobody_wants_to_know() {
+        let port = stand_in(|mut s| {
+            welcome(&mut s);
+            heard(&mut s);
+            say(&mut s, r#"{"messageType":"client_response","clientMessage":"sub","data":{"subscriptionId":"x"},"error":null,"success":true}"#, 1);
+            heard(&mut s);
+            say(&mut s, &monitors(0), 1);
+            // It stays; Hull goes.
+            while heard(&mut s).is_some() {}
+        });
+        let mut times = 0;
+        assert!(follow(port, |_| {
+            times += 1;
+            false
+        }));
+        assert_eq!(times, 1);
     }
 
     #[test]

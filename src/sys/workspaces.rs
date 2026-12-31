@@ -14,7 +14,7 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 /// How to get to a workspace.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Hash, PartialEq)]
 pub enum Go {
     /// Windows' desktop, by its place.
     Desktop(usize),
@@ -80,9 +80,30 @@ pub fn shown(spaces: &[Space], empty: bool, squeeze: u8) -> Vec<usize> {
     v.into_iter().skip(from).take(MOST).collect()
 }
 
-/// How to get to a workspace by its place. None: it is gone since it was drawn. Pure.
-pub fn go_of(v: &[Screen], screen: usize, space: usize) -> Option<Go> {
-    Some(v.get(screen)?.spaces.get(space)?.go.clone())
+impl Space {
+    /// Tells it from the others of its screen, also when some of those come or go.
+    pub fn key(&self) -> u64 {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut h = DefaultHasher::new();
+        self.go.hash(&mut h);
+        h.finish()
+    }
+}
+
+/// A workspace by its screen's place and its key. None: it is gone since it was drawn. Pure.
+pub fn find(v: &[Screen], screen: usize, key: u64) -> Option<&Space> {
+    v.get(screen)?.spaces.iter().find(|s| s.key() == key)
+}
+
+/// How to get to a workspace. None: it is gone since it was drawn. Pure.
+pub fn go_of(v: &[Screen], screen: usize, key: u64) -> Option<Go> {
+    find(v, screen, key).map(|s| s.go.clone())
+}
+
+/// Whether the highlight moves over to another workspace; else it is at its place at once. Pure.
+pub fn slides(was: &Screen, now: &Screen) -> bool {
+    let here = |s: &Screen| s.spaces.iter().find(|x| x.here).map(Space::key);
+    was.at == now.at && here(was) != here(now)
 }
 
 /// What a workspace is called: its name, else its number. Pure.
@@ -118,22 +139,34 @@ pub fn read(from: &str) -> Option<Vec<Screen>> {
     choose(from, n.said[0].as_ref(), n.said[1].as_ref()).cloned()
 }
 
+/// Whose workspaces may show by the setting. Pure.
+fn allowed(from: &str) -> [bool; 2] {
+    [choose(from, Some(()), None).is_some(), choose(from, None, Some(())).is_some()]
+}
+
 /// Which programs are to be looked for: those the setting allows that nobody follows. Pure.
 fn wanted(from: &str, followed: [bool; 2]) -> [bool; 2] {
-    let allowed = [choose(from, Some(()), None).is_some(), choose(from, None, Some(())).is_some()];
+    let allowed = allowed(from);
     [allowed[0] && !followed[0], allowed[1] && !followed[1]]
 }
 
 /// Something happened that may mean that a tiling program started: looks for one, in a second. Costs next to nothing when
 /// none is wanted. `from`: the setting ("windows" when nothing shows workspaces).
 pub fn nudge(from: &str) {
-    static WAITS: AtomicBool = AtomicBool::new(false);
     {
         let mut n = now();
         if n.from != from {
             n.from = from.into();
         }
-        if !wanted(from, n.followed).contains(&true) {
+    }
+    look();
+}
+
+fn look() {
+    static WAITS: AtomicBool = AtomicBool::new(false);
+    {
+        let n = now();
+        if !wanted(&n.from, n.followed).contains(&true) {
             return;
         }
     }
@@ -154,12 +187,14 @@ pub fn nudge(from: &str) {
     });
 }
 
-/// Follows a program until it ends. One that has just started may not listen yet: it is asked a few times.
+/// Follows a program until it ends, or the setting is about another. One that has just started may not listen yet: it is
+/// asked a few times.
 fn follow(i: usize) {
-    let mut was_there = false;
+    let (mut was_there, mut refused) = (false, true);
     for wait in [0, 500, 1000, 2000, 4000] {
         std::thread::sleep(Duration::from_millis(wait));
-        if !running(&PROGRAMS)[i] {
+        if !allowed(&now().from)[i] || !running(&PROGRAMS)[i] {
+            refused = false;
             break;
         }
         was_there = match i {
@@ -167,29 +202,35 @@ fn follow(i: usize) {
             _ => glazewm::follow(glazewm::PORT, |v| said(i, v)),
         };
         if was_there {
+            refused = false;
             break;
         }
     }
-    let from = {
+    {
         let mut n = now();
         n.said[i] = None;
         n.followed[i] = false;
-        n.from.clone()
-    };
+    }
     if was_there {
         crate::ui::ui_call(crate::ui::topbar::refresh);
-        // It may have been started again.
-        nudge(&from);
+    }
+    // It may have been started again, or the setting is about it again. One that runs and does not answer (komorebi while it
+    // is paused) is not asked over and over: the next nudge has it looked for.
+    if !refused {
+        look();
     }
 }
 
-fn said(i: usize, v: Vec<Screen>) {
+/// Keeps what a program said. Whether the setting still asks for it.
+fn said(i: usize, v: Vec<Screen>) -> bool {
     let mut n = now();
+    let goes_on = allowed(&n.from)[i];
     if n.said[i].as_ref() != Some(&v) {
         n.said[i] = Some(v);
         drop(n);
         crate::ui::ui_call(crate::ui::topbar::refresh);
     }
+    goes_on
 }
 
 /// Goes to a workspace of a tiling program's, on a thread of its own.
@@ -257,6 +298,33 @@ mod tests {
     }
 
     #[test]
+    fn a_workspace_keeps_its_key_when_others_go() {
+        let all = |names: &[&str]| vec![Screen { at: None, spaces: names.iter().map(|n| Space { go: Go::Glaze(vec![n.to_string()]), ..sp(n, false, true) }).collect() }];
+        let (drawn, now) = (all(&["1", "2", "3", "4"]), all(&["1", "3", "4"]));
+        let key = |i: usize| drawn[0].spaces[i].key();
+        assert_eq!(go_of(&now, 0, key(1)), None, "it is gone: its neighbour is not meant");
+        assert_eq!(go_of(&now, 0, key(2)), Some(Go::Glaze(vec!["3".into()])));
+        assert_eq!(go_of(&now, 0, key(3)), Some(Go::Glaze(vec!["4".into()])));
+        assert_eq!(go_of(&now, 1, key(0)), None);
+    }
+
+    #[test]
+    fn the_highlight_only_slides_to_another_workspace() {
+        let on = |x: i32, here: usize, from: usize| Screen { spaces: (from..4).map(|i| Space { go: Go::Komorebi(0, i), ..sp("", i == here, true) }).collect(), ..at(x, 0) };
+        assert!(!slides(&on(0, 2, 0), &on(0, 2, 1)), "others came or went: it stays on its own");
+        assert!(slides(&on(0, 2, 0), &on(0, 3, 0)));
+        assert!(!slides(&on(0, 2, 0), &on(1920, 3, 0)), "another screen's");
+    }
+
+    #[test]
+    fn only_who_the_setting_allows_is_followed() {
+        assert_eq!(allowed("auto"), [true, true]);
+        assert_eq!(allowed("komorebi"), [true, false]);
+        assert_eq!(allowed("glazewm"), [false, true]);
+        assert_eq!(allowed("windows"), [false, false]);
+    }
+
+    #[test]
     fn only_who_is_wanted_and_missing_is_looked_for() {
         assert_eq!(wanted("auto", [false, false]), [true, true]);
         assert_eq!(wanted("auto", [true, false]), [false, true]);
@@ -301,9 +369,10 @@ mod tests {
 
     #[test]
     fn a_click_on_what_is_gone_does_nothing() {
-        assert_eq!(go_of(&windows(3, 0), 0, 2), Some(Go::Desktop(2)));
-        assert_eq!(go_of(&windows(3, 0), 0, 4), None);
-        assert_eq!(go_of(&windows(3, 0), 7, 0), None);
+        let key = |i: usize| windows(5, 0)[0].spaces[i].key();
+        assert_eq!(go_of(&windows(3, 0), 0, key(2)), Some(Go::Desktop(2)));
+        assert_eq!(go_of(&windows(3, 0), 0, key(4)), None);
+        assert_eq!(go_of(&windows(3, 0), 7, key(0)), None);
     }
 
     #[test]

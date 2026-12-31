@@ -115,8 +115,8 @@ pub fn height() -> f32 {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Hit {
-    /// A workspace: its screen's place and its own on it (`Topbar::spaces`).
-    Desk(usize, usize),
+    /// A workspace: its screen's place (`Topbar::spaces`) and its key.
+    Desk(usize, u64),
     Tray(usize),
     More,
     Awake,
@@ -322,12 +322,14 @@ impl Topbar {
         self.desk_x.resize_with(spaces.len(), || Tween::new(0.0));
         for (i, (x, s)) in self.desk_x.iter_mut().zip(&spaces).enumerate() {
             let to = at(s);
-            if self.spaces.get(i).is_none_or(|was| was.at != s.at) {
-                // Another screen's: it is there at once.
-                *x = Tween::new(to);
-            } else if x.target() != to {
-                x.to(to, 260, Curve::InOut);
-                moved = true;
+            let was = self.spaces.get(i);
+            if x.target() == to && was.is_some_and(|was| was.at == s.at) {
+                continue;
+            }
+            moved = true;
+            match was {
+                Some(was) if workspaces::slides(was, s) => x.to(to, 260, Curve::InOut),
+                _ => *x = Tween::new(to),
             }
         }
         self.spaces = spaces;
@@ -1163,7 +1165,7 @@ fn draw_item(c: &mut draw::Canvas, item: &str, x: f32, w: f32, cc: f32, cx: &Ctx
             }
             for ((i, name), at) in shown.into_iter().zip(&names).zip(cells) {
                 let r = cell(at);
-                let (on, hit) = (cx.spaces[i].here, Hit::Desk(cx.screen, i));
+                let (on, hit) = (cx.spaces[i].here, Hit::Desk(cx.screen, cx.spaces[i].key()));
                 let col = if on { theme::text() } else if cx.hover == Some(hit) { theme::text_2() } else { theme::muted() };
                 c.text(name, r.x, r.y, r.w, r.h, &desk_t(on, col));
                 hits.push((r, hit));
@@ -1883,7 +1885,7 @@ fn on_wheel(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) {
 pub fn say(a: &App, hit: Hit) -> (String, &'static str) {
     let label = |id: &str| config::BAR_ITEMS.iter().find(|b| b.0 == id).map(|b| b.1.to_string()).unwrap_or_default();
     match hit {
-        Hit::Desk(s, i) => match a.topbar.spaces.get(s).and_then(|s| s.spaces.get(i)) {
+        Hit::Desk(s, k) => match workspaces::find(&a.topbar.spaces, s, k) {
             Some(Space { go: Go::Desktop(i), .. }) => (format!("Desktop {}", i + 1), ""),
             Some(s) if s.name.chars().all(|c| c.is_ascii_digit()) => (format!("Workspace {}", s.name), ""),
             Some(s) => (s.name.clone(), ""),
@@ -1952,8 +1954,8 @@ pub fn item_click(from: HWND, hit: Hit, r: RECT, right: bool, double: bool, on_d
         Edge::Right => (r.left, cy),
     };
     match hit {
-        Hit::Desk(s, i) => {
-            match with_app(|a| workspaces::go_of(&a.topbar.spaces, s, i)).flatten() {
+        Hit::Desk(s, k) => {
+            match with_app(|a| workspaces::go_of(&a.topbar.spaces, s, k)).flatten() {
                 Some(Go::Desktop(i)) => {
                     let cur = with_app(|a| a.topbar.desks.1).unwrap_or(0);
                     sys::desktops::switch(i as i32 - cur as i32);
