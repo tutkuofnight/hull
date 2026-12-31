@@ -1723,6 +1723,7 @@ fn on_shell_hook(code: usize, lparam: LPARAM) {
             });
             super::opening::look(None);
             super::topbar::refresh();
+            super::topbar::look_for_workspaces();
             super::fullscreen_check();
             // The window in front may have been minimized, or come back: its tile goes or returns now, not at the next
             // fallback refresh.
@@ -1735,6 +1736,7 @@ fn on_shell_hook(code: usize, lparam: LPARAM) {
         HSHELL_WINDOWCREATED => {
             refresh_tasks_soon();
             super::opening::look(None);
+            super::topbar::look_for_workspaces();
         }
         HSHELL_FLASH => {
             refresh_tasks_soon();
@@ -2271,6 +2273,14 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
         }
         super::WM_HULL_TRAY => {
             tray_changed();
+            // A new icon: a program started. GlazeWM has one, and says it no other way.
+            thread_local! {
+                static ICONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+            }
+            let icons = tray::MODEL.with(|m| m.borrow().icons.len());
+            if ICONS.replace(icons) < icons {
+                super::topbar::look_for_workspaces();
+            }
             // Balloons programs asked for become Hull banners.
             let balloons: Vec<tray::Balloon> = tray::MODEL.with(|m| std::mem::take(&mut m.borrow_mut().balloons));
             for b in balloons {

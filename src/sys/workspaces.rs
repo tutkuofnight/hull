@@ -1,8 +1,16 @@
 //! The workspaces the desktops item shows: Windows' desktops, or those of a tiling program (komorebi, GlazeWM) while one
 //! runs. All of them are turned into the same few plain things here, so that whoever draws them does not need to know
 //! whose they are.
+//!
+//! A tiling program that runs is followed by a thread that waits for what it says. For one that is not followed yet Hull
+//! looks only when it is nudged: at its start, when the setting changes, when komorebi makes its socket or a program puts an
+//! icon in the tray (that is how these two are seen to start), and when a window opens or comes to the front.
 
-mod komorebi;
+pub mod komorebi;
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard};
+use std::time::Duration;
 
 /// How to get to a workspace.
 #[derive(Clone, Debug, PartialEq)]
@@ -81,6 +89,137 @@ pub fn called(name: Option<&str>, index: usize) -> String {
     name.map(str::trim).filter(|n| !n.is_empty()).map_or_else(|| (index + 1).to_string(), str::to_string)
 }
 
+// ------------------------------------------------------------------------------------------------------------- following
+
+/// The tiling programs Hull knows, by their files. Everything below has them in this order.
+const PROGRAMS: [&str; 2] = ["komorebi.exe", "glazewm.exe"];
+
+struct Now {
+    from: String,
+    /// What each one said last. None: it is not connected.
+    said: [Option<Vec<Screen>>; 2],
+    /// A thread follows it, or tries to.
+    followed: [bool; 2],
+}
+
+static NOW: Mutex<Now> = Mutex::new(Now { from: String::new(), said: [None, None], followed: [false; 2] });
+
+fn now() -> MutexGuard<'static, Now> {
+    NOW.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The tiling program's workspaces, by the setting. None: Windows' desktops are to show.
+pub fn read(from: &str) -> Option<Vec<Screen>> {
+    if crate::ui::film::on() {
+        return None;
+    }
+    let n = now();
+    choose(from, n.said[0].as_ref(), n.said[1].as_ref()).cloned()
+}
+
+/// Which programs are to be looked for: those the setting allows that nobody follows. Pure.
+fn wanted(from: &str, followed: [bool; 2]) -> [bool; 2] {
+    let allowed = [choose(from, Some(()), None).is_some(), choose(from, None, Some(())).is_some()];
+    [allowed[0] && !followed[0], allowed[1] && !followed[1]]
+}
+
+/// Something happened that may mean that a tiling program started: looks for one, in a second. Costs next to nothing when
+/// none is wanted. `from`: the setting ("windows" when nothing shows workspaces).
+pub fn nudge(from: &str) {
+    static WAITS: AtomicBool = AtomicBool::new(false);
+    {
+        let mut n = now();
+        if n.from != from {
+            n.from = from.into();
+        }
+        if !wanted(from, n.followed).contains(&true) {
+            return;
+        }
+    }
+    if WAITS.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    crate::ui::spawn("hull-workspaces", || {
+        std::thread::sleep(Duration::from_secs(1));
+        // From here on a nudge begins another look.
+        WAITS.store(false, Ordering::SeqCst);
+        let runs = running(&PROGRAMS);
+        let mut n = now();
+        let wanted = wanted(&n.from, n.followed);
+        for i in (0..PROGRAMS.len()).filter(|i| wanted[*i] && runs[*i]) {
+            n.followed[i] = true;
+            crate::ui::spawn("hull-workspaces-follow", move || follow(i));
+        }
+    });
+}
+
+/// Follows a program until it ends. One that has just started may not listen yet: it is asked a few times.
+fn follow(i: usize) {
+    let mut was_there = false;
+    for wait in [0, 500, 1000, 2000, 4000] {
+        std::thread::sleep(Duration::from_millis(wait));
+        if !running(&PROGRAMS)[i] {
+            break;
+        }
+        was_there = match i {
+            0 => komorebi::follow(|v| said(i, v)),
+            _ => false,
+        };
+        if was_there {
+            break;
+        }
+    }
+    let from = {
+        let mut n = now();
+        n.said[i] = None;
+        n.followed[i] = false;
+        n.from.clone()
+    };
+    if was_there {
+        crate::ui::ui_call(crate::ui::topbar::refresh);
+        // It may have been started again.
+        nudge(&from);
+    }
+}
+
+fn said(i: usize, v: Vec<Screen>) {
+    let mut n = now();
+    if n.said[i].as_ref() != Some(&v) {
+        n.said[i] = Some(v);
+        drop(n);
+        crate::ui::ui_call(crate::ui::topbar::refresh);
+    }
+}
+
+/// Goes to a workspace of a tiling program's, on a thread of its own.
+pub fn go(to: Go) {
+    crate::ui::spawn("hull-workspaces-go", move || match to {
+        Go::Komorebi(monitor, workspace) => komorebi::go(monitor, workspace),
+        Go::Glaze(_) | Go::Desktop(_) => {}
+    });
+}
+
+/// Which of these programs run in this user's session, by the names of their files.
+fn running<const N: usize>(names: &[&str; N]) -> [bool; N] {
+    use windows::Win32::System::RemoteDesktop::*;
+    let mut found = [false; N];
+    unsafe {
+        let mut session = 0u32;
+        let (mut list, mut count) = (std::ptr::null_mut(), 0u32);
+        if ProcessIdToSessionId(std::process::id(), &mut session).is_err() || WTSEnumerateProcessesW(None, 0, 1, &mut list, &mut count).is_err() {
+            return found;
+        }
+        for p in std::slice::from_raw_parts(list, count as usize).iter().filter(|p| p.SessionId == session && !p.pProcessName.is_null()) {
+            let name = p.pProcessName.to_string().unwrap_or_default();
+            for (f, n) in found.iter_mut().zip(names) {
+                *f |= name.eq_ignore_ascii_case(n);
+            }
+        }
+        WTSFreeMemory(list as *mut _);
+    }
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -113,6 +252,22 @@ mod tests {
         assert_eq!(choose("glazewm", Some(1), Some(2)), Some(2));
         assert_eq!(choose("komorebi", None, Some(2)), None);
         assert_eq!(choose("windows", Some(1), Some(2)), None);
+    }
+
+    #[test]
+    fn only_who_is_wanted_and_missing_is_looked_for() {
+        assert_eq!(wanted("auto", [false, false]), [true, true]);
+        assert_eq!(wanted("auto", [true, false]), [false, true]);
+        assert_eq!(wanted("auto", [true, true]), [false, false]);
+        assert_eq!(wanted("komorebi", [false, false]), [true, false]);
+        assert_eq!(wanted("glazewm", [true, false]), [false, true]);
+        assert_eq!(wanted("windows", [false, false]), [false, false]);
+    }
+
+    #[test]
+    fn programs_that_run_are_found_by_name() {
+        let me = std::env::current_exe().unwrap().file_name().unwrap().to_string_lossy().to_uppercase();
+        assert_eq!(running(&[&me, "nobody-has-this-name.exe"]), [true, false]);
     }
 
     #[test]
