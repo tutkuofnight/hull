@@ -4,6 +4,8 @@
 //! It writes while everything else in it waits, so a pipe that nobody reads would stop the user's windows from being
 //! arranged: `follow` does nothing slow between two reads.
 
+use std::sync::atomic::{AtomicU32, Ordering};
+
 use windows::Win32::Foundation::*;
 use windows::Win32::Networking::WinSock::*;
 use windows::Win32::Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, PIPE_ACCESS_DUPLEX, ReadFile};
@@ -25,10 +27,17 @@ pub fn home() -> std::path::PathBuf {
     std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from).unwrap_or_default().join("komorebi")
 }
 
-/// Tells what komorebi's workspaces are, now and whenever they change, until it ends. False: it could not be asked. Waits: on
-/// a thread of its own.
-pub fn follow(mut told: impl FnMut(Vec<Screen>)) -> bool {
-    let name = format!("hull-workspaces-{}", std::process::id());
+/// A new name each time. While it starts, komorebi keeps requests for later: it may open the pipe of one Hull has given up
+/// by then. If a later try had that name too, komorebi would wait for it for 20 seconds, and nothing else of it would work.
+fn pipe_name() -> String {
+    static TRIES: AtomicU32 = AtomicU32::new(0);
+    format!("hull-workspaces-{}-{}", std::process::id(), TRIES.fetch_add(1, Ordering::Relaxed))
+}
+
+/// Tells what komorebi's workspaces are, now and whenever they change, until it ends or `told` says that it is enough. False:
+/// it could not be asked. Waits: on a thread of its own.
+pub fn follow(mut told: impl FnMut(Vec<Screen>) -> bool) -> bool {
+    let name = pipe_name();
     let Some(mut pipe) = Pipe::new(&name) else { return false };
     if !ask("AddSubscriberPipe", J::s(&name)) || !pipe.joined(PATIENCE) {
         return false;
@@ -37,8 +46,10 @@ pub fn follow(mut told: impl FnMut(Vec<Screen>)) -> bool {
     while let Some(part) = pipe.read() {
         match lines.push(part) {
             Ok(Some(l)) => {
-                if let Some(v) = J::parse(&l).and_then(|said| read(said.get("state")?)) {
-                    told(v);
+                if let Some(v) = J::parse(&l).and_then(|said| read(said.get("state")?))
+                    && !told(v)
+                {
+                    break;
                 }
             }
             Ok(None) => {}
@@ -276,6 +287,13 @@ mod tests {
         assert!(Pipe::new(&name("alone")).is_none(), "the name is taken while it is there");
         drop(p);
         assert!(Pipe::new(&name("alone")).is_some());
+    }
+
+    #[test]
+    fn each_try_has_a_pipe_of_its_own() {
+        // komorebi may answer an old request late. It would wait for a pipe of that name that is taken, for 20 seconds, and
+        // nothing else of it works meanwhile.
+        assert_ne!(pipe_name(), pipe_name());
     }
 
     #[test]
