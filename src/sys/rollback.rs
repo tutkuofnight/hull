@@ -26,7 +26,7 @@ const STAYS: u32 = 20_000;
 const DETACHED: u32 = 0x0000_0008 | 0x0800_0000 | 0x0000_0200;
 
 fn data() -> PathBuf {
-    std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("Hull")
+    crate::aside::data_folder()
 }
 
 fn aside() -> PathBuf {

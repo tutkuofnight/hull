@@ -441,7 +441,10 @@ fn start(_: &Cx, _: &[&str]) -> Res {
     }
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     const DETACHED_PROCESS: u32 = 8;
-    Command::new(exe).arg("--shell").creation_flags(DETACHED_PROCESS).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|e| e.to_string())?;
+    // By Explorer, so that it does not end with the terminal. Where there is none (Shell mode), from here.
+    if crate::aside::start_apart(&exe.to_string_lossy(), "--shell").is_err() {
+        Command::new(exe).arg("--shell").creation_flags(DETACHED_PROCESS).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|e| e.to_string())?;
+    }
     for _ in 0..100 {
         std::thread::sleep(std::time::Duration::from_millis(100));
         if ipc::ask(&["state"]).is_some() {
@@ -453,10 +456,18 @@ fn start(_: &Cx, _: &[&str]) -> Res {
 }
 
 fn stop(_: &Cx, _: &[&str]) -> Res {
-    let Some(h) = hull_window() else {
+    if hull_window().is_none() {
         println!("Hull is not running");
         return Ok(());
-    };
+    }
+    stop_running()?;
+    println!("Hull stopped");
+    Ok(())
+}
+
+/// Asks the Hull that runs to stop, and waits until it has.
+pub fn stop_running() -> Result<(), String> {
+    let Some(h) = hull_window() else { return Ok(()) };
     let pid = util::window_pid(h);
     unsafe {
         let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(Some(h), windows::Win32::UI::WindowsAndMessaging::WM_CLOSE, Default::default(), Default::default());
@@ -464,7 +475,6 @@ fn stop(_: &Cx, _: &[&str]) -> Res {
     if !util::wait_for_exit(pid, 10_000) || hull_window().is_some() {
         return Err("Hull was asked to stop, but still runs".into());
     }
-    println!("Hull stopped");
     Ok(())
 }
 

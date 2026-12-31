@@ -132,6 +132,12 @@ pub enum Arrow {
     Down,
 }
 
+/// Whether the arrows are for this window: an app's, or a dialog with an edge to size it by. The desktop and Hull's own bars
+/// are neither.
+pub fn moves(hwnd: HWND) -> bool {
+    super::tasks::is_task(hwnd) || unsafe { GetWindowLongW(hwnd, GWL_STYLE) } as u32 & WS_THICKFRAME.0 != 0
+}
+
 pub fn arrow(hwnd: HWND, dir: Arrow) {
     unsafe {
         match dir {

@@ -185,8 +185,8 @@ opens or advances our switcher; releasing Alt activates the chosen window; Esc c
   and, unless Ctrl+Esc or a click on Explorer's taskbar asked for it, closes it and opens its own (`src/ui/start.rs`). While Start is
   open `SetForegroundWindow` is refused, whatever trick comes before it (an empty mouse event, joined input queues, a hotkey of one's
   own); Esc closes it in about 200 ms, and then it works.
-- Keys Hull takes: Win (tap) → launcher, Win+E → file manager, Win+D → show desktop, Win+R → run box (launcher), Win+A → quick
-  settings, Win+N → notifications, Win+1..9 → taskbar app, Win+Z → snap layouts, Win+arrows → snap.
+- Keys Hull takes: Win (tap) → launcher, Win+E → file manager, Win+D → show desktop, Win+S → launcher, Win+A → quick
+  settings, Win+N → notifications, Win+1..9 and 0 → taskbar app, Win+Z → snap layouts, Win+arrows → snap (Shell mode only: Explorer does it better).
 
 **Difficulty:** medium. Edge cases (elevated window in front, remote sessions, games) are listed in RustyFiles' `shell-gaps.md`.
 
@@ -293,6 +293,12 @@ the safe assumption.
   makes every duration zero.
 - Virtual desktops: count and current one from `HKCU\...\Explorer\VirtualDesktops` (`VirtualDesktopIDs`,
   `CurrentVirtualDesktop`); moving is Ctrl+Win+Left/Right through `SendInput`, which Hull's keyboard layer lets through.
+  Taking a window to another desktop: `IVirtualDesktopManager::MoveWindowToDesktop` only moves the caller's own windows,
+  and the interface that moves any (`IVirtualDesktopManagerInternal`) is undocumented and changes with each Windows
+  release. A window belongs to the desktop it is shown on, so Hull hides it, changes the desktop and shows it again
+  (`sys::desktops::carry`). Meanwhile it carries a window property, by which the guard and `hull --restore` find it should
+  Hull end. A window shown on all desktops is not hidden: `GetWindowDesktopId` names a desktop for it that is not in
+  `VirtualDesktopIDs`.
 - komorebi's workspaces (tried with 0.1.41 on two screens): a line of JSON to its Unix socket,
   `%LOCALAPPDATA%\komorebi\komorebi.sock`. `AddSubscriberPipe` with the name of a pipe of Hull's has it write
   `{"event":…,"state":…}` there, one line for each change and one at once; `FocusMonitorWorkspaceNumber` goes to a
@@ -398,10 +404,15 @@ the safe assumption.
 - **Taskbar strip.** Hiding Explorer's taskbar does not give its strip back: maximized windows stopped above an empty
   band. Hull switches Explorer's taskbar to auto-hide while it runs (`ABM_SETSTATE`), and keeps the user's own setting in
   a marker file in `%TEMP%\hull`, so every exit and `hull --restore` puts it back.
-- **Work area with the tray host on.** With Hull's own `Shell_TrayWnd` first in line, the dock's appbar messages reach
-  Explorer through Hull's relay, and Explorer then does not recompute the work area when the dock moves. While Explorer's
-  taskbar is hidden, Hull checks it every second and sets it to end at the dock's top (`SPI_SETWORKAREA`, with a change
-  broadcast). Explorer works it out again by itself when Hull stops.
+- **Work area with the tray host on.** `SHAppBarMessage` puts the rectangle of `ABM_QUERYPOS`, `ABM_SETPOS` and
+  `ABM_GETTASKBARPOS` in memory shared with the process of the first `Shell_TrayWnd`, and the `dwData = 0` block only names
+  it (0x30: the memory, 0x38: the process). With Hull's own `Shell_TrayWnd` in front that process is Hull. Passed on
+  untouched, Explorer cannot open it, does nothing, and still answers 1. So Explorer kept the places from before the tray
+  host started, or none, and each time it worked out the work area it moved windows behind the bar or cut the screen short
+  (issue 13). `appbar_relay` makes the memory again for Explorer and copies the answer back (`hull selftest tray` asks one
+  such question). Hull still checks the main screen's work area every second while Explorer's taskbar is hidden.
+- **After a screen changes, Explorer may answer for the old one.** It keeps its own list of screens, renewed when it hears
+  `WM_DISPLAYCHANGE` itself, and moves an appbar's rectangle inside the size it knows. Hull asks again 1.5 s later.
 - **`taskkill /im hull.exe` did nothing.** It sends WM_CLOSE to every top-level window of the process, and only the
   dock's window treated that as "stop". Every Hull window now asks the dock to stop; `hull stop` does the same.
 - **Settings is a real window.** It is a layered `WS_EX_APPWINDOW` window that the task list lets through even though it

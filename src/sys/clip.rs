@@ -288,14 +288,26 @@ mod tests {
         assert_eq!(back.px[..8], [255, 0, 0, 255, 0, 255, 0, 255]);
     }
 
-    /// With a clipboard of the test's own: each window station has one, and a process can make itself another.
+    /// With a clipboard of the test's own: each window station has one, and a process can make itself another. In a process of
+    /// its own: the station is the whole process's, and shared memory that other tests use just then was lost in the move.
     #[test]
     fn copied_and_read_again() {
+        const ALONE: &str = "HULL_TEST_ALONE";
+        if std::env::var_os(ALONE).is_none() {
+            let me = std::env::current_exe().unwrap();
+            let out = std::process::Command::new(me).args(["--exact", "sys::clip::tests::copied_and_read_again", "--nocapture"]).env(ALONE, "1").output().unwrap();
+            let said = String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr);
+            assert!(out.status.success() && said.contains("1 passed"), "{said}");
+            return;
+        }
         use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, HWND_MESSAGE, WINDOW_EX_STYLE, WINDOW_STYLE};
         windows::core::link!("user32.dll" "system" fn CreateWindowStationW(name: PCWSTR, flags: u32, access: u32, security: *const u8) -> *mut u8);
         windows::core::link!("user32.dll" "system" fn SetProcessWindowStation(station: *mut u8) -> i32);
         windows::core::link!("user32.dll" "system" fn CreateDesktopW(name: PCWSTR, device: PCWSTR, mode: *const u8, flags: u32, access: u32, security: *const u8) -> *mut u8);
         windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: *mut u8) -> i32);
+        // Without a name (only an administrator may give one) it is the same for all of one sign-in: two runs of the tests at
+        // once take turns, and begin with nothing on it.
+        let _turn = crate::util::Turn::wait("clipboard");
         let hwnd = unsafe {
             let station = CreateWindowStationW(PCWSTR::null(), 0, 0x37F, std::ptr::null());
             assert!(!station.is_null() && SetProcessWindowStation(station) != 0);
@@ -303,7 +315,7 @@ mod tests {
             assert!(!desktop.is_null() && SetThreadDesktop(desktop) != 0);
             CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), None, WINDOW_STYLE(0), 0, 0, 0, 0, Some(HWND_MESSAGE), None, None, None).unwrap()
         };
-        assert!(read().is_none(), "nothing there yet, and not the user's clipboard");
+        assert!(fill(hwnd, || true) && read().is_none(), "nothing there yet");
 
         assert!(write_rich(hwnd, "naïve ✓", Some(b"Version:0.9 <b>x</b>"), Some(b"{\\rtf1 x}")) && is_from(hwnd));
         let Some(Copied::Text { text, html, rtf }) = read() else { panic!("no text") };

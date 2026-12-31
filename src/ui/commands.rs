@@ -36,8 +36,8 @@ const CAPTURE: &str = "Capture";
 const HULL: &str = "Hull";
 const POWER: &str = "Power";
 
-pub const COMMANDS: [Command; 73] = [
-    cmd(OPEN, "search", "Search", icon::SEARCH, &["Win", "Win+S", "Win+R"]),
+pub const COMMANDS: [Command; 84] = [
+    cmd(OPEN, "search", "Search", icon::SEARCH, &["Win", "Win+S"]),
     cmd(OPEN, "commands", "Search commands", icon::SEARCH, &[]),
     cmd(OPEN, "control", "Control centre", icon::CONTROLS, &["Win+A"]),
     cmd(OPEN, "notifications", "Notifications", icon::BELL, &["Win+N"]),
@@ -56,6 +56,7 @@ pub const COMMANDS: [Command; 73] = [
     cmd(OPEN, "windows-settings", "Windows settings", icon::SETTINGS, &[]),
     cmd(WIN, "desktop", "Show desktop", icon::DESKTOP, &["Win+D"]),
     cmd(WIN, "minimize-all", "Minimize all windows", icon::MINIMIZE, &["Win+M"]),
+    cmd(WIN, "restore-all", "Bring minimized windows back", icon::WINDOW, &["Win+Shift+M"]),
     cmd(WIN, "snap", "Snap layouts", icon::WINDOW, &["Win+Z"]),
     cmd(WIN, "snap-left", "Snap left", icon::WINDOW, &["Win+Left"]),
     cmd(WIN, "snap-right", "Snap right", icon::WINDOW, &["Win+Right"]),
@@ -66,6 +67,15 @@ pub const COMMANDS: [Command; 73] = [
     cmd(WIN, "switch-windows", "Switch to the last window", icon::WINDOW, &[]),
     cmd(WIN, "desktop-next", "Next desktop", icon::CHEVRON, &[]),
     cmd(WIN, "desktop-previous", "Previous desktop", icon::CHEVRON_LEFT, &[]),
+    cmd(WIN, "window-to-desktop-1", "Move the window to desktop 1", icon::DESKTOP, &["Win+Ctrl+1"]),
+    cmd(WIN, "window-to-desktop-2", "Move the window to desktop 2", icon::DESKTOP, &["Win+Ctrl+2"]),
+    cmd(WIN, "window-to-desktop-3", "Move the window to desktop 3", icon::DESKTOP, &["Win+Ctrl+3"]),
+    cmd(WIN, "window-to-desktop-4", "Move the window to desktop 4", icon::DESKTOP, &["Win+Ctrl+4"]),
+    cmd(WIN, "window-to-desktop-5", "Move the window to desktop 5", icon::DESKTOP, &["Win+Ctrl+5"]),
+    cmd(WIN, "window-to-desktop-6", "Move the window to desktop 6", icon::DESKTOP, &["Win+Ctrl+6"]),
+    cmd(WIN, "window-to-desktop-7", "Move the window to desktop 7", icon::DESKTOP, &["Win+Ctrl+7"]),
+    cmd(WIN, "window-to-desktop-8", "Move the window to desktop 8", icon::DESKTOP, &["Win+Ctrl+8"]),
+    cmd(WIN, "window-to-desktop-9", "Move the window to desktop 9", icon::DESKTOP, &["Win+Ctrl+9"]),
     cmd(DOCK, "app-1", "App 1 on the dock", icon::DOCK, &["Win+1"]),
     cmd(DOCK, "app-2", "App 2 on the dock", icon::DOCK, &["Win+2"]),
     cmd(DOCK, "app-3", "App 3 on the dock", icon::DOCK, &["Win+3"]),
@@ -75,6 +85,7 @@ pub const COMMANDS: [Command; 73] = [
     cmd(DOCK, "app-7", "App 7 on the dock", icon::DOCK, &["Win+7"]),
     cmd(DOCK, "app-8", "App 8 on the dock", icon::DOCK, &["Win+8"]),
     cmd(DOCK, "app-9", "App 9 on the dock", icon::DOCK, &["Win+9"]),
+    cmd(DOCK, "app-10", "App 10 on the dock", icon::DOCK, &["Win+0"]),
     cmd(SWITCH, "wifi", "Wi-Fi on or off", icon::WIFI, &[]),
     cmd(SWITCH, "bluetooth", "Bluetooth on or off", icon::BLUETOOTH, &[]),
     cmd(SWITCH, "airplane", "Airplane mode", icon::PLANE, &[]),
@@ -121,6 +132,7 @@ pub fn words(id: &str) -> &'static str {
     match id {
         "sleep" => "suspend standby",
         "force-quit" => "kill end-task terminate not-responding",
+        id if id.starts_with(TO_DESKTOP) => "send virtual-desktop workspace",
         "next-output" => "speakers headphones audio device",
         "text" => "ocr copy-text extract-text ss-to-text read",
         "eject" => "safely remove unplug pendrive flash",
@@ -133,7 +145,10 @@ pub fn words(id: &str) -> &'static str {
 
 /// Whether this PC can do it (it is not offered where it cannot).
 pub fn usable(c: &Command) -> bool {
-    c.id != "hibernate" || sys::power::can_hibernate()
+    match c.id.strip_prefix(TO_DESKTOP) {
+        Some(n) => n.parse().is_ok_and(|n: usize| n <= sys::desktops::read().0),
+        None => c.id != "hibernate" || sys::power::can_hibernate(),
+    }
 }
 
 /// What a command that loses what is not saved asks first, so that one press too many does not do it. `on`: the window it is
@@ -220,11 +235,11 @@ pub fn run_on(id: &str, fg: HWND) -> bool {
             super::opening::uri("ms-settings:");
         }
         "desktop" => super::show_desktop(),
-        "minimize-all" => {
-            let done = sys::tasks::minimize_all();
-            with_app(|a| a.shown_desktop = done);
-        }
+        "minimize-all" => super::minimize_all(),
+        "restore-all" => super::restore_all(),
         "snap" => super::snap_picker::open(fg),
+        // After Win+D the dock or the desktop is in front: not for the arrows to move.
+        id if id.starts_with("snap-") && !sys::snap::moves(fg) => {}
         "snap-left" => sys::snap::arrow(fg, sys::snap::Arrow::Left),
         "snap-right" => sys::snap::arrow(fg, sys::snap::Arrow::Right),
         "snap-up" => sys::snap::arrow(fg, sys::snap::Arrow::Up),
@@ -300,11 +315,44 @@ pub fn run_on(id: &str, fg: HWND) -> bool {
         "sign-out" => super::power_menu::leave(Leave::SignOut),
         "restart" => super::power_menu::leave(Leave::Restart),
         "shut-down" => super::power_menu::leave(Leave::ShutDown),
+        id if id.starts_with(TO_DESKTOP) => to_desktop(fg, id[TO_DESKTOP.len()..].parse::<usize>().unwrap_or(1).saturating_sub(1)),
         id if id.starts_with("app-") => super::taskbar::activate_nth(id[4..].parse::<usize>().unwrap_or(1).saturating_sub(1)),
         // The rest are the control centre's own controls.
         id => quick::run(id),
     }
     true
+}
+
+const TO_DESKTOP: &str = "window-to-desktop-";
+
+/// Takes a window along to another desktop (`to` counted from 0), goes there with it, and says why when it cannot.
+fn to_desktop(fg: HWND, to: usize) {
+    use windows::Win32::UI::WindowsAndMessaging::{GA_ROOTOWNER, GetAncestor, GetLastActivePopup, IsWindowVisible};
+    // Pressed again before the window has arrived, that one is meant, not the one that has the front meanwhile.
+    let again = sys::desktops::under_way();
+    // From a dialog, its app's window goes.
+    let fg = again.unwrap_or_else(|| if sys::tasks::is_task(fg) { fg } else { unsafe { GetAncestor(fg, GA_ROOTOWNER) } });
+    if again.is_none() && !sys::tasks::is_task(fg) {
+        return super::island::hint(icon::WARN, "No window is in front");
+    }
+    if sys::tasks::out_of_reach(fg) {
+        return super::island::hint(icon::WARN, "Windows does not let Hull move a window of an administrator's app");
+    }
+    let h = fg.0 as isize;
+    super::spawn("hull-to-desktop", move || {
+        let r = sys::desktops::carry(HWND(h as *mut _), to);
+        super::ui_call(move || {
+            // Hiding it gave the front to another window, also when it then stayed where it was.
+            let h = HWND(h as *mut _);
+            if sys::desktops::under_way().is_none() && !sys::tasks::in_front(h) {
+                let dialog = unsafe { GetLastActivePopup(h) };
+                sys::tasks::activate(if unsafe { IsWindowVisible(dialog).as_bool() } { dialog } else { h });
+            }
+            if let Err(e) = r {
+                super::island::hint(icon::WARN, e);
+            }
+        });
+    });
 }
 
 /// Lets go of a USB drive and says how it went.
@@ -438,6 +486,14 @@ pub fn bindings(c: &Config) -> Vec<(u32, &'static str)> {
     out
 }
 
+/// The shortcuts Hull takes from Windows: all in use, but Win with an arrow while Explorer is there (`shell`: it is not).
+/// Windows' own snapping has quarters, the next screen and what to put beside the window. Given to another command, or other
+/// keys given to these, they are Hull's. Pure.
+pub fn taken(c: &Config, shell: bool) -> Vec<u32> {
+    let windows_own = |(k, id): &(u32, &'static str)| id.starts_with("snap-") && k & !0xFFFF == WINKEY && (0x25..=0x28).contains(&(k & 0xFFFF));
+    bindings(c).into_iter().filter(|b| shell || !windows_own(b)).map(|b| b.0).collect()
+}
+
 /// Gives a command its shortcuts (as chords). Taken from whichever other commands had them; returns those commands. What
 /// matches how a command comes is not written down. Pure.
 pub fn set_keys(c: &mut Config, id: &'static str, chords: Vec<u32>) -> Vec<&'static str> {
@@ -493,6 +549,46 @@ mod tests {
         }
         for g in super::super::config::GESTURES.iter().filter(|g| g.0 != "none") {
             assert!(find(g.0).is_some(), "gesture {}", g.0);
+        }
+    }
+
+    #[test]
+    fn win_r_is_windows_own_until_it_is_given_to_search() {
+        let r = parse_chord("Win+R").unwrap();
+        let on = |c: &Config, k: &str| bindings(c).iter().find(|b| b.0 == parse_chord(k).unwrap()).map(|b| b.1);
+        let mut c = Config::default();
+        assert_eq!((on(&c, "Win"), on(&c, "Win+S"), on(&c, "Win+R")), (Some("search"), Some("search"), None));
+        // Keys of one's own from when search came with Win+R: they stay as they are written.
+        let old = Config::parse("[keys]\nsearch = [\"Win\", \"Win+S\", \"Win+R\", \"Alt+Space\"]\n");
+        assert_eq!((on(&old, "Win+R"), on(&old, "Alt+Space")), (Some("search"), Some("search")));
+        // Own keys on another command do not bring it back.
+        assert_eq!(on(&Config::parse("[keys]\ncalendar = [\"Win+C\"]\n"), "Win+R"), None);
+        // Put on search, it is written down and read again. Search as it comes now is not.
+        set_keys(&mut c, "search", vec![WINKEY, parse_chord("Win+S").unwrap(), r]);
+        let c = Config::parse(&c.to_toml());
+        assert_eq!((on(&c, "Win"), on(&c, "Win+R")), (Some("search"), Some("search")));
+        let mut c = c;
+        set_keys(&mut c, "search", vec![WINKEY, parse_chord("Win+S").unwrap()]);
+        assert!(c.keys.is_empty() && on(&c, "Win+R").is_none());
+    }
+
+    #[test]
+    fn win_with_an_arrow_is_windows_own_beside_explorer() {
+        let takes = |c: &Config, shell, k: &str| taken(c, shell).contains(&parse_chord(k).unwrap());
+        let mut c = Config::default();
+        for k in ["Win+Left", "Win+Right", "Win+Up", "Win+Down"] {
+            assert!(!takes(&c, false, k) && takes(&c, true, k), "{k}");
+        }
+        assert!(takes(&c, false, "Win+Z") && takes(&c, false, "Win+0"));
+        c.keys = vec![("play".into(), vec!["Win+Up".into()]), ("snap-left".into(), vec!["Win+H".into()])];
+        assert!(takes(&c, false, "Win+Up") && takes(&c, false, "Win+H") && !takes(&c, false, "Win+Left"));
+    }
+
+    #[test]
+    fn win_and_a_digit_is_that_app_on_the_dock() {
+        for n in 1..=10 {
+            let k = parse_chord(&format!("Win+{}", n % 10)).unwrap();
+            assert!(bindings(&Config::default()).iter().any(|b| b.0 == k && b.1 == format!("app-{n}")), "{n}");
         }
     }
 

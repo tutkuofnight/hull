@@ -267,7 +267,7 @@ pub fn folder() -> PathBuf {
     if !REAL.load(Ordering::SeqCst) {
         return std::env::temp_dir().join(format!("hull-shelf-{}", std::process::id()));
     }
-    std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("Hull").join("shelf")
+    crate::aside::data_folder().join("shelf")
 }
 
 /// A folder in it for one drop, so that names never meet.

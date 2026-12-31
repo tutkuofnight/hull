@@ -1,5 +1,5 @@
 //! The search palette (Start + search): one box over every app, the user's files and Hull's own commands. Opened by the dock's
-//! search button, a tap of the Win key and Win+R. Type to search, Up/Down to choose, Enter to start, Esc to close. Empty box:
+//! search button, a tap of the Win key and Win+S. Type to search, Up/Down to choose, Enter to start, Esc to close. Empty box:
 //! all apps.
 //!
 //! It comes as a pill that widens as it lands, and the list flows down out of it, row after row; what is chosen glides from row

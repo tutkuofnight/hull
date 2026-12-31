@@ -83,7 +83,7 @@ impl Plans {
 }
 
 pub fn path() -> PathBuf {
-    std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("Hull").join("plans.json")
+    crate::aside::data_folder().join("plans.json")
 }
 
 pub fn load(p: &Path) -> Plans {

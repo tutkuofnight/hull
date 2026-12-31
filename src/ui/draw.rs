@@ -1224,6 +1224,9 @@ fn shade(d: f32) -> f32 {
     0.36 * t * t * t
 }
 
+/// Pictures of shadows kept: a panel that grows can have another radius every frame.
+const SHADOWS: usize = 12;
+
 /// Pictures of shadows, by the corner's radius and the scale: two corners across and one pixel between them, to stretch.
 #[derive(Default)]
 struct Shadows(HashMap<(u32, u32), (ID2D1Bitmap, u32)>);
@@ -1235,8 +1238,7 @@ impl Shadows {
         if let Some(b) = self.0.get(&key) {
             return Some(b.clone());
         }
-        // A panel that grows has another radius every frame: they are small, but not kept for ever.
-        if self.0.len() >= 12 {
+        if self.0.len() >= SHADOWS {
             self.0.clear();
         }
         let (cut, n, bits) = shadow_picture(radius, SHADOW_REACH * px);
@@ -1289,6 +1291,12 @@ impl Brushes {
             }
         });
     }
+}
+
+/// Hull stops: what is kept for all windows goes too.
+pub fn stop() {
+    LAID.with(|l| l.borrow_mut().clear());
+    BRUSHES.with(|b| *b.borrow_mut() = None);
 }
 
 /// A layered window's off-screen picture, which Hull draws and hands to Windows.
@@ -2156,7 +2164,7 @@ impl Canvas<'_> {
     /// One line of text with parts of it marked (start and length in UTF-16 units).
     pub fn text_marked(&mut self, s: &str, x: f32, y: f32, w: f32, h: f32, t: &Text, marks: &[(u32, u32)]) {
         if !marks.is_empty() && w > 0.0 {
-            if let Some(l) = layout(s, t, w, h) {
+            if let Some(l) = laid(s, t, w, h) {
                 self.push_clip(R::new(x, y, w, h));
                 for r in places(&l, marks) {
                     self.mark(R::new(x + r.x, y + r.y, r.w, r.h));
@@ -2734,5 +2742,127 @@ mod tests {
         // The image was not shown for long.
         c.drawn();
         assert_eq!(c.all.len(), 1);
+    }
+
+    /// The look is one for all tests: held by the one that changes it, and by those it would disturb.
+    static LOOK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// Every kind of text, on a panel with its shadow.
+    fn some_of_all(c: &mut Canvas) {
+        c.panel(30.0, 26.0, 300.0, 190.0, round::PANEL);
+        let t = Text::new(13.5, theme::text());
+        c.text("Now playing 0123", 46.0, 40.0, 200.0, 20.0, &t.w(600));
+        c.text("cut off, as it is too long for its place", 46.0, 62.0, 120.0, 20.0, &t);
+        c.text("in the middle", 46.0, 84.0, 260.0, 20.0, &t.center());
+        c.text("19:42", 46.0, 106.0, 260.0, 20.0, &t.num().right());
+        c.text("Ctrl Shift V", 46.0, 128.0, 200.0, 20.0, &t.mono().color(theme::accent()));
+        c.text("A longer one that goes on in a second line, and in a third where the letters are large.", 46.0, 150.0, 220.0, 60.0, &t.wrap().color(theme::muted()));
+        c.text_marked("found in here", 46.0, 106.0, 120.0, 20.0, &t, &[(9, 4)]);
+        c.text_run("a title that runs along to its end", 180.0, 62.0, 100.0, 20.0, &t, 9.0);
+        c.shadow(200.0, 110.0, 60.0, 30.0, round::ROW, 0.8);
+    }
+
+    /// The pixels `f` draws at `scale`, on a target of its own. What was kept from before is used where `kept` has it.
+    fn drawn(scale: f32, kept: &mut Option<Brushes>, f: impl FnOnce(&mut Canvas)) -> Vec<u8> {
+        unsafe {
+            // The factory for pictures needs it, and each test has a thread of its own.
+            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+        }
+        let (w, h) = ((360.0 * scale) as i32, (250.0 * scale) as i32);
+        let mut px = vec![0u8; (w * h * 4) as usize];
+        let rt = unsafe { target_on(px.as_mut_ptr(), w, h, scale) }.unwrap();
+        let b = kept.get_or_insert_with(|| Brushes::make(&rt).unwrap());
+        unsafe {
+            rt.BeginDraw();
+            rt.Clear(Some(&theme::CLEAR.d2d()));
+        }
+        f(&mut Canvas { rt: &rt, brush: &b.brush, bitmaps: &mut b.bitmaps, shadows: &mut b.shadows, layer: b.layer.clone(), px: scale, veil: 1.0, grounds: Vec::new() });
+        unsafe { rt.EndDraw(None, None) }.unwrap();
+        drop(rt);
+        px
+    }
+
+    #[test]
+    fn what_is_kept_is_drawn_as_if_it_was_new() {
+        let _held = LOOK.lock();
+        use crate::ui::{config::Config, looks};
+        let of = |id: &str, size: u32| {
+            let mut c = Config::default();
+            looks::apply(&mut c, looks::LOOKS.iter().find(|l| l.id == id).unwrap());
+            (c.glass, c.text_size) = (0, size);
+            c
+        };
+        // Dark, light, other fonts and corners, larger text, and back.
+        let looks = [of("studio", 100), of("porcelain", 100), of("broadsheet", 100), of("phosphor", 100), of("studio", 130), of("studio", 100)];
+        fn all(looks: &[Config], mut draw: impl FnMut(f32) -> Vec<u8>) -> Vec<Vec<u8>> {
+            let each = |look| {
+                set_look(look);
+                [1.0, 1.5, 2.0].map(&mut draw)
+            };
+            looks.iter().flat_map(each).collect()
+        }
+        // All of it with one set of what is kept, twice. Then each as the first thing on another device.
+        let mut kept = None;
+        let mut with = || all(&looks, |scale| drawn(scale, &mut kept, some_of_all));
+        let (first, again) = (with(), with());
+        let new = all(&looks, |scale| {
+            LAID.with(|l| l.borrow_mut().clear());
+            drawn(scale, &mut None, some_of_all)
+        });
+        for (n, new) in new.iter().enumerate() {
+            assert!(first[n] == *new && again[n] == *new, "look {}, scaling {}", n / 3, n % 3);
+        }
+        // They do look different, but for the last, which is the first one again.
+        let last = looks.len() - 1;
+        for n in 0..3 * last {
+            assert!(new[..n].iter().all(|o| *o != new[n]), "look {} looks as another one does", n / 3);
+        }
+        assert!(new[..3] == new[3 * last..]);
+        set_look(&Config::default());
+    }
+
+    #[test]
+    fn lines_kept_have_a_limit() {
+        let _held = LOOK.lock();
+        unsafe {
+            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+        }
+        let t = Text::new(13.0, theme::text());
+        let all = || LAID.with(|l| [&l.borrow().now, &l.borrow().before].iter().flat_map(|m| m.values()).map(|m| m.len()).sum::<usize>());
+        let line = |s: &str, w: f32| laid(s, &t, w, 20.0).unwrap().as_raw();
+        let first = line("drawn each time", 100.0);
+        let mut most = 0;
+        for i in 0..5000 {
+            // A clock, and a panel that gets wider.
+            line(&format!("{i} s"), 100.0);
+            line("wider", 100.0 + i as f32);
+            assert_eq!(line("drawn each time", 100.0), first, "laid out again after {i}");
+            most = most.max(all());
+        }
+        assert!((LINES..=2 * LINES).contains(&most), "{most} lines were kept");
+        let before = all();
+        line(&"somebody's page ".repeat(20), 100.0);
+        assert_eq!(all(), before, "a long text is not kept");
+    }
+
+    #[test]
+    fn shadows_kept_have_a_limit() {
+        unsafe {
+            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+        }
+        let mut px = [0u8; 64];
+        let rt = unsafe { target_on(px.as_mut_ptr(), 4, 4, 1.0) }.unwrap();
+        let mut s = Shadows::default();
+        let of = |s: &mut Shadows, radius: u32, scale: f32| s.get(&rt, radius, scale).map(|(b, cut)| (b.as_raw(), cut)).unwrap();
+        // One picture for one corner, however often it is drawn; another for another scale, whose shadow reaches further.
+        let one = of(&mut s, 30, 1.0);
+        assert_eq!(of(&mut s, 30, 1.0), one);
+        assert_ne!(of(&mut s, 30, 1.5).1, one.1);
+        assert_eq!(s.0.len(), 2);
+        // A panel that grows and shrinks on screens of all scales.
+        for i in 0..400 {
+            of(&mut s, i % 90, [1.0, 1.25, 1.5, 2.0, 3.0][i as usize % 5]);
+            assert!(s.0.len() <= SHADOWS, "{} are kept", s.0.len());
+        }
     }
 }

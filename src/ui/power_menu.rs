@@ -42,6 +42,7 @@ pub enum Item {
     Hibernate,
     Files,
     Search,
+    Run,
     Sleep,
     SignOut,
     Restart,
@@ -53,7 +54,7 @@ pub enum Item {
 }
 
 /// What it lists: the item, its name, and the letter Windows gives it. In few groups: it is long enough.
-pub const ITEMS: [(Item, &str, char); 21] = [
+pub const ITEMS: [(Item, &str, char); 22] = [
     (Item::Apps, "Installed apps", 'P'),
     (Item::Mobility, "Mobility Center", 'B'),
     (Item::Power, "Power options", 'O'),
@@ -69,7 +70,8 @@ pub const ITEMS: [(Item, &str, char); 21] = [
     (Item::TaskManager, "Task Manager", 'T'),
     (Item::Settings, "Settings", 'N'),
     (Item::Files, "File Explorer", 'E'),
-    (Item::Search, "Search or run", 'S'),
+    (Item::Search, "Search", 'S'),
+    (Item::Run, "Run", 'R'),
     (Item::Desktop, "Desktop", 'D'),
     (Item::Sep, "", ' '),
     (Item::Session, "Shut down or sign out", 'U'),
@@ -291,6 +293,11 @@ fn run(row: Row) {
             super::launcher::toggle();
             Ok(())
         }
+        // Windows' Run box, by the way that needs no key: R may still be held.
+        Item::Run => {
+            super::opening::start("Run", Default::default(), || apps::run_program("rundll32.exe", "shell32.dll,#61"));
+            Ok(())
+        }
         Item::Mobility => tool("mblctr.exe", None, None),
         Item::Sleep | Item::Hibernate | Item::SignOut | Item::Restart | Item::ShutDown => {
             leave(match item {
@@ -416,8 +423,7 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
                 }
                 // Windows' own letters.
                 k @ 0x41..=0x5A => {
-                    // Run is the search box here: Windows' letter for it, too.
-                    let c = if k == 0x52 && !sub { 'S' } else { k as u8 as char };
+                    let c = k as u8 as char;
                     let i = if sub { by_letter(&session(), c) } else { by_letter(&ITEMS, c) };
                     if let Some(i) = i {
                         run((sub, i));

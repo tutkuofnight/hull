@@ -36,6 +36,20 @@ pub fn strip(m: RECT, edge: Edge, size: i32) -> RECT {
     r
 }
 
+/// A screen less the strips along its edges. Pure.
+pub fn left_over(screen: RECT, strips: &[(Edge, RECT)]) -> RECT {
+    let mut r = screen;
+    for (edge, strip) in strips {
+        match edge {
+            Edge::Top => r.top = strip.bottom,
+            Edge::Bottom => r.bottom = strip.top,
+            Edge::Left => r.left = strip.right,
+            Edge::Right => r.right = strip.left,
+        }
+    }
+    r
+}
+
 fn appbar_data(hwnd: HWND, rc: RECT, callback: u32, edge: Edge) -> APPBARDATA {
     APPBARDATA {
         cbSize: std::mem::size_of::<APPBARDATA>() as u32,
@@ -65,26 +79,39 @@ pub fn register_on(hwnd: HWND, edge: Edge, size: i32, callback: u32, monitor: RE
 
 thread_local! {
     /// The strip each appbar of ours was last given.
-    static GIVEN: std::cell::RefCell<std::collections::HashMap<isize, (i32, i32, i32, i32)>> = std::cell::RefCell::new(std::collections::HashMap::new());
+    static GIVEN: std::cell::RefCell<std::collections::HashMap<isize, RECT>> = std::cell::RefCell::new(std::collections::HashMap::new());
 }
 
-/// Asks again for the strip on one screen. Setting a strip tells every appbar that one moved, and each asks again: so
-/// a strip that would not change is not set again (else two appbars answer each other forever).
+/// Asks again for the strip on one screen.
 pub fn place_on(hwnd: HWND, edge: Edge, size: i32, callback: u32, m: RECT) -> RECT {
-    unsafe {
-        let want = strip(m, edge, size);
-        let mut abd = appbar_data(hwnd, want, callback, edge);
-        SHAppBarMessage(ABM_QUERYPOS, &mut abd);
-        // Windows may have moved the outer side past another appbar; ours stays as thick as asked.
-        abd.rc = strip(abd.rc, edge, size);
-        let key = (abd.rc.left, abd.rc.top, abd.rc.right, abd.rc.bottom);
-        if GIVEN.with(|g| g.borrow().get(&(hwnd.0 as isize)) == Some(&key)) {
-            return abd.rc;
-        }
-        SHAppBarMessage(ABM_SETPOS, &mut abd);
-        GIVEN.with(|g| g.borrow_mut().insert(hwnd.0 as isize, (abd.rc.left, abd.rc.top, abd.rc.right, abd.rc.bottom)));
-        abd.rc
+    let key = hwnd.0 as isize;
+    let last = GIVEN.with(|g| g.borrow().get(&key).copied());
+    let (rc, given) = settle(edge, size, m, last, |message, rc| unsafe {
+        let mut abd = appbar_data(hwnd, *rc, callback, edge);
+        let done = SHAppBarMessage(message, &mut abd) != 0;
+        *rc = abd.rc;
+        done
+    });
+    GIVEN.with(|g| match given {
+        true => g.borrow_mut().insert(key, rc),
+        false => g.borrow_mut().remove(&key),
+    });
+    rc
+}
+
+/// The conversation for one strip: `ask` sends a message with a rectangle, takes the answer into it and says whether it was
+/// answered. Returns the strip, and whether Explorer has it. Setting a strip tells every appbar that one moved, and each asks
+/// again: so a strip that is still as `last` given is not set again (else two appbars answer each other forever).
+pub(super) fn settle(edge: Edge, size: i32, m: RECT, last: Option<RECT>, mut ask: impl FnMut(u32, &mut RECT) -> bool) -> (RECT, bool) {
+    let mut rc = strip(m, edge, size);
+    ask(ABM_QUERYPOS, &mut rc);
+    // Windows may have moved the outer side past another appbar; ours stays as thick as asked.
+    rc = strip(rc, edge, size);
+    if last == Some(rc) {
+        return (rc, true);
     }
+    let given = ask(ABM_SETPOS, &mut rc);
+    (rc, given)
 }
 
 pub fn unregister(hwnd: HWND) {
@@ -248,4 +275,40 @@ fn install_panic_restore() {
 
 pub fn owes_restore() -> bool {
     HIDDEN.load(Ordering::SeqCst)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SCREEN: RECT = RECT { left: -1920, top: -200, right: 0, bottom: 880 };
+
+    #[test]
+    fn strips_and_what_they_leave() {
+        let (top, bottom) = (strip(SCREEN, Edge::Top, 40), strip(SCREEN, Edge::Bottom, 70));
+        assert_eq!(top, RECT { bottom: -160, ..SCREEN });
+        assert_eq!(bottom, RECT { top: 810, ..SCREEN });
+        assert_eq!(left_over(SCREEN, &[(Edge::Top, top), (Edge::Bottom, bottom)]), RECT { top: -160, bottom: 810, ..SCREEN });
+        let (left, right) = (strip(SCREEN, Edge::Left, 40), strip(SCREEN, Edge::Right, 70));
+        assert_eq!(left_over(SCREEN, &[(Edge::Left, left), (Edge::Right, right)]), RECT { left: -1880, right: -70, ..SCREEN });
+        assert_eq!(left_over(SCREEN, &[]), SCREEN);
+    }
+
+    #[test]
+    fn a_strip_is_set_once_and_again_only_when_it_changes_or_was_not_answered() {
+        let run = |last, answered| {
+            let mut set = 0;
+            let got = settle(Edge::Bottom, 70, SCREEN, last, |m, _| {
+                set += (m == ABM_SETPOS) as i32;
+                answered
+            });
+            (got.1, set)
+        };
+        let there = strip(SCREEN, Edge::Bottom, 70);
+        assert_eq!(run(None, true), (true, 1));
+        assert_eq!(run(Some(there), true), (true, 0));
+        assert_eq!(run(Some(strip(SCREEN, Edge::Bottom, 50)), true), (true, 1));
+        // Explorer did not hear it: not taken for given, so it is asked again the next time.
+        assert_eq!(run(None, false), (false, 1));
+    }
 }

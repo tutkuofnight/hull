@@ -1246,8 +1246,7 @@ fn unquote(v: &str) -> String {
 }
 
 pub fn path() -> PathBuf {
-    let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    base.join("Hull").join("hull.toml")
+    crate::aside::settings_folder().join("hull.toml")
 }
 
 thread_local! {

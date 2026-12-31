@@ -90,6 +90,7 @@ you want them.
 |---|---|
 | **Notifications** | Slide out of the clock and collect behind the bell. Do not disturb, and a dot on the app's tile |
 | **Task View** | Every window, live, and your virtual desktops |
+| **Windows across desktops** | <kbd>Win</kbd> <kbd>Ctrl</kbd> <kbd>1</kbd> to <kbd>9</kbd> take the window in front to that desktop, and you with it |
 | **Alt+Tab** | With live previews, and <kbd>Alt</kbd> <kbd>`</kbd> for one app's windows. Type to narrow it, 1 to 9 to go there, <kbd>Delete</kbd> to close one |
 | **Snap layouts** | <kbd>Win</kbd> <kbd>Z</kbd>, or drag a window to the top |
 | **Clipboard history** | <kbd>Win</kbd> <kbd>V</kbd>. Texts and pictures, with a preview and a search. Saved encrypted on your PC; what password managers mark private is skipped |
@@ -117,7 +118,7 @@ you want them.
 | <kbd>Win</kbd> <kbd>V</kbd> | Clipboard history |
 | <kbd>Win</kbd> <kbd>Shift</kbd> <kbd>C</kbd> | Colour picker |
 | <kbd>Win</kbd> <kbd>Z</kbd> | Snap layouts |
-| <kbd>Win</kbd> <kbd>1</kbd> … <kbd>9</kbd> | Apps on the dock |
+| <kbd>Win</kbd> <kbd>1</kbd> … <kbd>9</kbd>, <kbd>0</kbd> | Apps on the dock |
 | <kbd>Win</kbd> <kbd>X</kbd> | Power menu |
 
 All of them, and dozens of commands without keys, can be changed in Settings > Shortcuts.
@@ -155,7 +156,7 @@ how a Windows shell works, which is mostly written down nowhere else.
 ## What to know before you install
 
 - It is made and used daily on one laptop. The code for several screens is there, but nobody has tried it on a second one yet.
-- Windows' Widgets board and the <kbd>Win</kbd> <kbd>Shift</kbd> <kbd>S</kbd> screenshot tool stay Windows' own.
+- Windows' Widgets board, the Run box (<kbd>Win</kbd> <kbd>R</kbd>) and the <kbd>Win</kbd> <kbd>Shift</kbd> <kbd>S</kbd> screenshot tool stay Windows' own.
 - Other programs that replace the taskbar or hook the same keys will fight with Hull. Use one at a time.
 
 Something wrong? [Open an issue](https://github.com/vyeos/hull/issues/new/choose).

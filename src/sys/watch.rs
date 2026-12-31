@@ -228,6 +228,8 @@ mod tests {
     #[test]
     fn hears_files_and_keys() {
         let dir = std::env::temp_dir().join(format!("hull-watch-test-{}", std::process::id()));
+        // Of a run that was cut off, whose number Windows gave out again: a file that is there already is not a new one.
+        let _ = std::fs::remove_dir_all(&dir);
         let below = dir.join("below");
         std::fs::create_dir_all(&below).unwrap();
         let mut w = Watch::default();
@@ -241,19 +243,20 @@ mod tests {
             assert_eq!((c.id, c.names.unwrap()[0].as_str()), (3, format!("below\\{name}").as_str()));
         }
         // A key of the user's, by another watch.
-        const KEY: &str = r"Software\Hull\watch-test";
+        let name = format!(r"Software\Hull\watch-test-{}", std::process::id());
+        let name = name.as_str();
         let mut key = HKEY::default();
-        unsafe { RegCreateKeyW(HKEY_CURRENT_USER, &HSTRING::from(KEY), &mut key) }.ok().unwrap();
+        unsafe { RegCreateKeyW(HKEY_CURRENT_USER, &HSTRING::from(name), &mut key) }.ok().unwrap();
         let mut k = Watch::default();
-        assert!(k.key(7, KEY) && !k.key(8, r"Software\Hull\no such key"));
+        assert!(k.key(7, name) && !k.key(8, r"Software\Hull\no such key"));
         for v in 0..3u32 {
-            unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(KEY), windows::core::w!("n"), REG_DWORD.0, Some(&v as *const _ as *const _), 4) }.ok().unwrap();
+            unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(name), windows::core::w!("n"), REG_DWORD.0, Some(&v as *const _ as *const _), 4) }.ok().unwrap();
             assert_eq!(k.wait(Some(Duration::from_secs(20))), Some(Change { id: 7, names: None }));
         }
         drop((w, k));
         unsafe {
             let _ = RegCloseKey(key);
-            let _ = RegDeleteKeyW(HKEY_CURRENT_USER, &HSTRING::from(KEY));
+            let _ = RegDeleteKeyW(HKEY_CURRENT_USER, &HSTRING::from(name));
         }
         std::fs::remove_dir_all(&dir).unwrap();
     }

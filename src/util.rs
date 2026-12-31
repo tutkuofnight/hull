@@ -167,6 +167,32 @@ impl Bell {
     }
 }
 
+/// For a test that uses what all programs share: another run of the tests at the same time waits until this is dropped.
+#[cfg(test)]
+pub struct Turn(windows::Win32::Foundation::HANDLE);
+
+#[cfg(test)]
+impl Turn {
+    pub fn wait(name: &str) -> Turn {
+        use windows::Win32::System::Threading::{CreateMutexW, WaitForSingleObject};
+        unsafe {
+            let m = CreateMutexW(None, false, &windows::core::HSTRING::from(format!("Local\\HullTest-{name}"))).unwrap();
+            WaitForSingleObject(m, 60_000);
+            Turn(m)
+        }
+    }
+}
+
+#[cfg(test)]
+impl Drop for Turn {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = windows::Win32::System::Threading::ReleaseMutex(self.0);
+            let _ = windows::Win32::Foundation::CloseHandle(self.0);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

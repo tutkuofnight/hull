@@ -590,6 +590,10 @@ mod tests {
         f.go(40.0, 40.0);
         assert_eq!(f.seen(), (40.0, 40.0), "from nowhere: in its place");
         f.go(200.0, 40.0);
+        // Where Windows has animation off (as GitHub's machines have) it is there at once.
+        if reduced() {
+            return assert_eq!((f.seen(), f.moving()), ((200.0, 40.0), false));
+        }
         // Its own clock: stopped where it is seen.
         std::thread::sleep(Duration::from_millis(60));
         let (at, len) = f.seen();
@@ -604,6 +608,9 @@ mod tests {
     #[test]
     fn rows_arrive_in_turn() {
         let c = Cascade::begin(0);
+        if reduced() {
+            return assert!(c.of(0) == 1.0 && c.of(40) == 1.0 && !c.moving());
+        }
         std::thread::sleep(Duration::from_millis(90));
         assert!(c.of(0) > c.of(2) && c.of(2) > c.of(5) && c.moving(), "{} {} {}", c.of(0), c.of(2), c.of(5));
         std::thread::sleep(Duration::from_millis(400));

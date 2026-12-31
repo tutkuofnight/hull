@@ -1,6 +1,6 @@
 //! The guard: a second, tiny Hull process that waits for the first to end. If it ended any way but cleanly (a crash,
 //! or ended from Task Manager), the guard puts Windows back as Hull would have on the way out: Explorer's taskbar, the
-//! screen's work area and the snap settings. A Hull that had been running a minute or more is started again once
+//! screen's work area, the snap settings and a window on its way to another desktop. A Hull that had been running a minute or more is started again once
 //! (it starts its own guard); one that dies sooner is left down, so a crash at start-up cannot repeat forever.
 //!
 //! It costs nothing while it waits: one thread blocked on the process handle, nothing drawn, no timers.
@@ -77,10 +77,11 @@ pub fn run(args: &[String]) {
     }
 }
 
-pub(super) fn give_back() {
+pub(crate) fn give_back() {
     super::appbar::show_explorer_taskbar();
     super::shell_hide::restore_settings();
     super::shell_hide::release_osd();
+    super::desktops::show_left();
 }
 
 /// Exit code 0 is a clean exit (Hull put everything back itself). Pure.

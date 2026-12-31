@@ -512,6 +512,9 @@ unsafe extern "system" fn tray_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
                 return LRESULT(r);
             }
         }
+        if relay && kind == 0 {
+            return relay_appbar(hwnd, wparam, bytes);
+        }
         if relay {
             return relay_to_explorer(hwnd, msg, wparam, lparam);
         }
@@ -546,6 +549,18 @@ fn relay_to_explorer(ours: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LR
         }
     }
     LRESULT(res as isize)
+}
+
+/// An appbar message names memory shared with the process of the tray window it was sent to, which is Hull: Explorer gets one
+/// it can open (see `appbar_relay`).
+fn relay_appbar(ours: HWND, wparam: WPARAM, block: &[u8]) -> LRESULT {
+    let explorer = explorer_tray(Some(ours)).map(util::window_pid).unwrap_or(0);
+    let send = |b: &[u8]| {
+        let cds = COPYDATASTRUCT { dwData: 0, cbData: b.len() as u32, lpData: b.as_ptr() as *mut _ };
+        relay_to_explorer(ours, WM_COPYDATA, wparam, LPARAM(&cds as *const _ as isize)).0
+    };
+    // No Explorer now (it starts again): nobody to make the memory for, and the answer says so.
+    LRESULT(if explorer == 0 { 0 } else { super::appbar_relay::pass_on(block, explorer, send) })
 }
 
 /// Which mouse action reached an icon.

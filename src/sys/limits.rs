@@ -99,7 +99,7 @@ fn plan_name(kind: &str, tier: &str) -> String {
 }
 
 pub fn folder() -> PathBuf {
-    std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("Hull").join("limits")
+    crate::aside::data_folder().join("limits")
 }
 
 /// "5 h", "7 d". Pure.

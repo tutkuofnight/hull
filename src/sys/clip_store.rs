@@ -170,8 +170,7 @@ pub fn trim(list: &mut Vec<Entry>, most: usize, days: u32, now: u64) -> Vec<u64>
 // ----------------------------------------------------------------------------------------------------------------- files
 
 fn folder() -> PathBuf {
-    let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    base.join("Hull").join("clipboard")
+    crate::aside::data_folder().join("clipboard")
 }
 
 fn file(dir: &Path, id: u64, what: &str) -> PathBuf {

@@ -49,8 +49,7 @@ impl Welcome {
 
 /// There once the card was answered.
 fn seen_file() -> std::path::PathBuf {
-    let base = std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    base.join("Hull").join("welcomed")
+    crate::aside::data_folder().join("welcomed")
 }
 
 /// Whether this is somebody's first time: Hull took the shell over (the keys it names work), nothing was ever set, and the

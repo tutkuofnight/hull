@@ -17,6 +17,7 @@
 
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod aside;
 mod cli;
 mod ipc;
 mod probe;
@@ -84,6 +85,7 @@ fn main() {
         Some("--restore") => {
             sys::appbar::show_explorer_taskbar();
             sys::shell_hide::restore_settings();
+            sys::desktops::show_left();
             println!("Explorer's taskbar and snap settings shown again");
         }
         Some(first) if cli::takes(first) => std::process::exit(cli::main(&args)),
@@ -92,12 +94,17 @@ fn main() {
             cli::main(&["settings".into()]);
         }
         _ => {
+            // For a test: it leaves the user's settings and what Hull keeps alone.
+            if args.iter().any(|a| a == "--for") {
+                aside::use_a_copy();
+            }
             let opts = ui::Options::from_args(&args);
             // Anything Hull hides comes back even if Hull dies: a guard process waits to put it back.
             if opts.quit_after.is_none() && !args.iter().any(|a| a == "--shots") {
                 sys::guard::spawn(&args);
             }
             ui::run(opts);
+            aside::tidy();
             util::end_process(0);
         }
     }
