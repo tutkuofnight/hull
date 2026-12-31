@@ -2,6 +2,8 @@
 //! runs. All of them are turned into the same few plain things here, so that whoever draws them does not need to know
 //! whose they are.
 
+mod komorebi;
+
 /// How to get to a workspace.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Go {
