@@ -541,7 +541,7 @@ pub fn refresh() {
         sys::desktops::read()
     });
     let cfg = config::get();
-    let spaces = workspaces::windows(desks.0, desks.1);
+    let spaces = workspaces::read(&cfg.spaces_from).unwrap_or_else(|| workspaces::windows(desks.0, desks.1));
     let fg = sys::tasks::front();
     let title = if super::film::on() || sys::tasks::is_task(fg) && util::window_pid(fg) != std::process::id() { app_name(fg) } else { String::new() };
     with_app(|a| {
@@ -556,6 +556,12 @@ pub fn refresh() {
             gdi::invalidate(a.taskbar.hwnd);
         }
     });
+}
+
+/// Looks for a tiling program whose workspaces are to show, if the desktops item is anywhere.
+pub fn look_for_workspaces() {
+    let cfg = config::get();
+    workspaces::nudge(if cfg.zone_of("desktops").is_some() { &cfg.spaces_from } else { "windows" });
 }
 
 /// Windows' list of desktops changed.
@@ -1947,15 +1953,20 @@ pub fn item_click(from: HWND, hit: Hit, r: RECT, right: bool, double: bool, on_d
     };
     match hit {
         Hit::Desk(s, i) => {
-            if let Some(Go::Desktop(i)) = with_app(|a| workspaces::go_of(&a.topbar.spaces, s, i)).flatten() {
-                let cur = with_app(|a| a.topbar.desks.1).unwrap_or(0);
-                sys::desktops::switch(i as i32 - cur as i32);
-                with_app(|a| {
-                    a.topbar.desks.1 = i;
-                    let spaces = workspaces::windows(a.topbar.desks.0, i);
-                    a.topbar.show_spaces(spaces, &config::get());
-                    gdi::invalidate(a.topbar.hwnd);
-                });
+            match with_app(|a| workspaces::go_of(&a.topbar.spaces, s, i)).flatten() {
+                Some(Go::Desktop(i)) => {
+                    let cur = with_app(|a| a.topbar.desks.1).unwrap_or(0);
+                    sys::desktops::switch(i as i32 - cur as i32);
+                    with_app(|a| {
+                        a.topbar.desks.1 = i;
+                        let spaces = workspaces::windows(a.topbar.desks.0, i);
+                        a.topbar.show_spaces(spaces, &config::get());
+                        gdi::invalidate(a.topbar.hwnd);
+                    });
+                }
+                // The highlight goes there when the program says that it went.
+                Some(to) => workspaces::go(to),
+                None => {}
             }
         }
         Hit::Tray(i) => {

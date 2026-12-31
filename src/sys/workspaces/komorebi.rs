@@ -20,6 +20,11 @@ const MOST: usize = 4 << 20;
 /// How long komorebi gets to answer, in milliseconds. While it is paused it does not.
 const PATIENCE: u32 = 2000;
 
+/// Its folder, where its socket is while it runs.
+pub fn home() -> std::path::PathBuf {
+    std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from).unwrap_or_default().join("komorebi")
+}
+
 /// Tells what komorebi's workspaces are, now and whenever they change, until it ends. False: it could not be asked. Waits: on
 /// a thread of its own.
 pub fn follow(mut told: impl FnMut(Vec<Screen>)) -> bool {
@@ -171,9 +176,8 @@ impl Drop for Pipe {
 
 /// Sends komorebi a message. False: it does not run, or does not listen.
 fn ask(kind: &str, content: J) -> bool {
-    let path = std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from).unwrap_or_default().join("komorebi").join("komorebi.sock");
     let line = J::obj([("type", J::s(kind)), ("content", content)]).to_string() + "\n";
-    path.to_str().and_then(|p| send_to(p, line.as_bytes())).is_some()
+    home().join("komorebi.sock").to_str().and_then(|p| send_to(p, line.as_bytes())).is_some()
 }
 
 /// Writes to a Unix socket (Rust's own are not ready on Windows).
